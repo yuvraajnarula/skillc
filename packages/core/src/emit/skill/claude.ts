@@ -10,6 +10,7 @@ export interface EmitOptions {
   targets: ("claude" | "cursor" | "markdown")[];
   maxOutputTokens?: number;
   scriptLanguage?: "javascript" | "python" | "auto";
+  dryRun?: boolean;
 }
 
 export async function emitClaude(ir: SkillIR, options: EmitOptions): Promise<void> {
@@ -23,7 +24,7 @@ export async function emitClaude(ir: SkillIR, options: EmitOptions): Promise<voi
   await writeFile(join(skillDir, "SKILL.md"), skillMd);
 
   const language = options.scriptLanguage === "auto" ? detectLanguage(options.outputDir) : options.scriptLanguage || "javascript";
-  const script = generateScript(ir, language, options.maxOutputTokens);
+  const script = generateScript(ir, language, options.maxOutputTokens, options.dryRun);
   const scriptExt = language === "javascript" ? "mjs" : "py";
   await writeFile(join(scriptsDir, `run.${scriptExt}`), script);
   await makeExecutable(join(scriptsDir, `run.${scriptExt}`));
@@ -51,7 +52,7 @@ export async function emitMarkdown(ir: SkillIR, options: EmitOptions): Promise<v
   await writeFile(join(skillDir, "SKILL.md"), skillMd);
 
   const language = options.scriptLanguage === "auto" ? detectLanguage(options.outputDir) : options.scriptLanguage || "javascript";
-  const script = generateScript(ir, language, options.maxOutputTokens);
+  const script = generateScript(ir, language, options.maxOutputTokens, options.dryRun);
   const scriptExt = language === "javascript" ? "mjs" : "py";
   await writeFile(join(scriptsDir, `run.${scriptExt}`), script);
   await makeExecutable(join(scriptsDir, `run.${scriptExt}`));

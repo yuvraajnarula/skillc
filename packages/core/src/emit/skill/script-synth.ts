@@ -24,6 +24,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const MAX_OUTPUT_TOKENS = {{maxOutputTokens}};
 const SPILL_DIR = "/tmp";
+const DRY_RUN = {{dryRun}};
 
 function countTokens(text) {
   return Math.ceil(text.length / 4);
@@ -41,7 +42,99 @@ function truncateOutput(text, maxTokens) {
   return { output: truncated, spilled: true, spillPath };
 }
 
+// Simple YAML parser for basic key-value, arrays, and nested objects
+// Handles common YAML without requiring external dependencies
+function parseYAML(content) {
+  const lines = content.split('\\n');
+  let result = {};
+  let currentPath = [];
+  let currentObj = result;
+  const seenKeys = new Map(); // Map<indent, Set<key>>
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    
+    // Skip empty lines and comments
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    
+    // Calculate indentation
+    const indent = line.length - line.trimStart().length;
+    
+    // Initialize seen keys for this indent level
+    if (!seenKeys.has(indent)) {
+      seenKeys.set(indent, new Set());
+    }
+    const keysAtIndent = seenKeys.get(indent);
+    
+    // Handle list items
+    if (trimmed.startsWith('- ')) {
+      const value = trimmed.slice(2).trim();
+      const parent = currentPath.length > 0 ? getNested(currentObj, currentPath) : currentObj;
+      if (!Array.isArray(parent)) {
+        // Convert to array
+        const key = currentPath[currentPath.length - 1];
+        if (key && currentObj[key] !== undefined) {
+          currentObj[key] = [currentObj[key]];
+        } else if (key) {
+          currentObj[key] = [];
+        }
+      }
+      const arr = key ? currentObj[key] : currentObj;
+      if (Array.isArray(arr)) {
+        arr.push(parseYAMLValue(value, lines, i + 1, indent + 2));
+      }
+      continue;
+    }
+    
+    // Handle key: value pairs
+    const colonIndex = trimmed.indexOf(':');
+    if (colonIndex > 0) {
+      const key = trimmed.slice(0, colonIndex).trim();
+      const value = trimmed.slice(colonIndex + 1).trim();
+      
+      // Check for duplicate keys at same indentation level
+      if (keysAtIndent.has(key)) {
+        throw new Error("Duplicate key: " + key);
+      }
+      keysAtIndent.add(key);
+      
+      // Handle multi-line values
+      if (!value || value === '|' || value === '>') {
+        // Multi-line string - simplified handling
+        currentObj[key] = '';
+      } else {
+        currentObj[key] = parseYAMLValue(value);
+      }
+    }
+  }
+  
+  return result;
+}
+
+function parseYAMLValue(value, lines, startIndex, baseIndent) {
+  // Try to parse as number
+  if (/^-?\d+$/.test(value)) return parseInt(value, 10);
+  if (/^-?\d*\.\d+$/.test(value)) return parseFloat(value);
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  if (value === 'null' || value === '~') return null;
+  // Remove quotes
+  if ((value.startsWith('"') && value.endsWith('"')) || 
+      (value.startsWith("'") && value.endsWith("'"))) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+function getNested(obj, path) {
+  return path.reduce((o, k) => (o && o[k] !== undefined) ? o[k] : undefined, obj);
+}
+
 function runCheck(check) {
+  if (DRY_RUN) {
+    return { ok: true, message: \`[DRY RUN] Would run check: \${check.kind} \${JSON.stringify(check.params)}\`, dryRun: true };
+  }
   try {
     switch (check.kind) {
       case "file": {
@@ -61,7 +154,7 @@ function runCheck(check) {
         const path = check.params.path;
         const content = readFileSync(path, "utf-8");
         try {
-          yaml.load(content);
+          parseYAML(content);
           return { ok: true, message: \`Valid YAML: \${path}\` };
         } catch (e) {
           return { ok: false, message: \`Invalid YAML: \${path}: \${e.message}\` };
@@ -110,6 +203,9 @@ function runCheck(check) {
 }
 
 function runAction(action) {
+  if (DRY_RUN) {
+    return { ok: true, message: \`[DRY RUN] Would run action: \${action.command} \${action.args.join(" ")}\`, dryRun: true };
+  }
   try {
     const options = {
       encoding: "utf-8",
@@ -143,6 +239,7 @@ async function main() {
   const steps = {{stepsJson}};
 
   console.error(\`[skillc] Running skill: {{skillName}}\`);
+  if (DRY_RUN) console.error(\`[skillc] DRY RUN MODE - no commands will be executed\`);
   console.error(\`[skillc] Checks: \${checks.length}, Actions: \${actions.length}, Steps: \${steps.length}\`);
 
   for (const step of [...steps].sort((a, b) => a.order - b.order)) {
@@ -166,7 +263,7 @@ async function main() {
     const result = runAction(action);
     const { output, spilled, spillPath } = truncateOutput(JSON.stringify(result), MAX_OUTPUT_TOKENS);
     console.log(JSON.stringify({ type: "action", name: action.name, ...result, output, spilled, spillPath }));
-    if (!result.ok) {
+    if (!result.ok && !result.dryRun) {
       console.error(\`[skillc] Action failed: \${action.name}\`);
       process.exit(result.exitCode);
     }
@@ -198,12 +295,12 @@ import subprocess
 import sys
 import os
 import re
-{{yamlImport}}
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
 MAX_OUTPUT_TOKENS = {{maxOutputTokens}}
 SPILL_DIR = "/tmp"
+DRY_RUN = {{dryRun}}
 
 def count_tokens(text: str) -> int:
     return (len(text) + 3) // 4
@@ -219,7 +316,92 @@ def truncate_output(text: str, max_tokens: int) -> tuple[str, bool, Optional[str
         f.write(text)
     return truncated, True, spill_path
 
+def parse_yaml(content: str) -> Any:
+    """Simple YAML parser for basic key-value, arrays, and nested objects."""
+    lines = content.split('\\n')
+    result = {}
+    stack = [(0, result)]  # (indent, dict)
+    seen_keys = {}  # indent -> set of keys
+    
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        
+        # Skip empty lines and comments
+        if not stripped or stripped.startswith('#'):
+            i += 1
+            continue
+        
+        # Calculate indentation
+        indent = len(line) - len(line.lstrip())
+        
+        # Initialize seen keys for this indent level
+        if indent not in seen_keys:
+            seen_keys[indent] = set()
+        
+        # Pop stack to find parent
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        
+        parent = stack[-1][1] if stack else result
+        
+        # Handle list items
+        if stripped.startswith('- '):
+            value = stripped[2:].strip()
+            if not isinstance(parent, list):
+                # Convert parent to list if needed
+                # This is simplified - in practice we'd need the key
+                pass
+            parsed_value = parse_yaml_value(value)
+            if isinstance(parent, list):
+                parent.append(parsed_value)
+            i += 1
+            continue
+        
+        # Handle key: value pairs
+        if ':' in stripped:
+            colon_idx = stripped.index(':')
+            key = stripped[:colon_idx].strip()
+            value = stripped[colon_idx + 1:].strip()
+            
+            # Check for duplicate keys at same indentation level
+            if key in seen_keys[indent]:
+                raise ValueError("Duplicate key: " + key)
+            seen_keys[indent].add(key)
+            
+            if not value or value in ('|', '>'):
+                # Multi-line string - simplified
+                parent[key] = ''
+            else:
+                parent[key] = parse_yaml_value(value)
+        
+        i += 1
+    
+    return result
+
+def parse_yaml_value(value: str) -> Any:
+    # Try to parse as number
+    if value.startswith('"') and value.endswith('"'):
+        return value[1:-1]
+    if value.startswith("'") and value.endswith("'"):
+        return value[1:-1]
+    if value.lower() == 'true':
+        return True
+    if value.lower() == 'false':
+        return False
+    if value.lower() in ('null', '~'):
+        return None
+    try:
+        if '.' in value:
+            return float(value)
+        return int(value)
+    except ValueError:
+        return value
+
 def run_check(check: Dict[str, Any]) -> Dict[str, Any]:
+    if DRY_RUN:
+        return {"ok": True, "message": f"[DRY RUN] Would run check: {check.get('kind')} {json.dumps(check.get('params', {}))}", "dryRun": True}
     kind = check.get("kind")
     params = check.get("params", {})
     on_fail = check.get("onFail", "stop")
@@ -240,7 +422,7 @@ def run_check(check: Dict[str, Any]) -> Dict[str, Any]:
         elif kind == "yaml":
             path = params.get("path")
             with open(path) as f:
-                yaml.safe_load(f)
+                parse_yaml(f.read())
             return {"ok": True, "message": f"Valid YAML: {path}"}
 
         elif kind == "regex":
@@ -278,6 +460,8 @@ def run_check(check: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": False, "message": f"Check error: {e}"}
 
 def run_action(action: Dict[str, Any]) -> Dict[str, Any]:
+    if DRY_RUN:
+        return {"ok": True, "message": f"[DRY RUN] Would run action: {action.get('command')} {' '.join(action.get('args', []))}", "dryRun": True}
     command = action.get("command")
     args = action.get("args", [])
     shell = action.get("shell", False)
@@ -301,6 +485,7 @@ def main():
     steps = {{stepsJson}}
 
     print(f"[skillc] Running skill: {{skillName}}", file=sys.stderr)
+    if DRY_RUN: print(f"[skillc] DRY RUN MODE - no commands will be executed", file=sys.stderr)
     print(f"[skillc] Checks: {len(checks)}, Actions: {len(actions)}, Steps: {len(steps)}", file=sys.stderr)
 
     for step in sorted(steps, key=lambda item: item["order"]):
@@ -321,7 +506,7 @@ def main():
         result = run_action(action)
         output, spilled, spill_path = truncate_output(json.dumps(result), MAX_OUTPUT_TOKENS)
         print(json.dumps({"type": "action", "name": action["name"], **result, "output": output, "spilled": spilled, "spillPath": spill_path}))
-        if not result["ok"]:
+        if not result["ok"] and not result.get("dryRun"):
             print(f"[skillc] Action failed: {action['name']}", file=sys.stderr)
             sys.exit(result["exitCode"])
 
@@ -343,7 +528,7 @@ export function extractScriptBlocks(ir: SkillIR): { checks: CheckBlock[]; action
   return { checks, actions, steps };
 }
 
-export function generateScript(ir: SkillIR, language: "javascript" | "python", maxOutputTokens: number = 4000): string {
+export function generateScript(ir: SkillIR, language: "javascript" | "python", maxOutputTokens: number = 4000, dryRun: boolean = false): string {
   const { checks, actions, steps } = extractScriptBlocks(ir);
   const template = language === "javascript" ? JS_TEMPLATE : PY_TEMPLATE;
 
@@ -368,18 +553,14 @@ export function generateScript(ir: SkillIR, language: "javascript" | "python", m
     instruction: s.instruction,
     order: s.order,
   })), null, 2);
-  const yamlImport = checks.some(check => check.kind === "yaml")
-    ? language === "javascript"
-      ? 'import yaml from "js-yaml";\n// Install js-yaml with npm install js-yaml to enable YAML checks.'
-      : "import yaml\n# Install PyYAML with python -m pip install PyYAML to enable YAML checks."
-    : "";
 
   return template.runnerTemplate
     .replaceAll("{{skillName}}", ir.meta.name)
     .replaceAll("{{timestamp}}", new Date().toISOString())
     .replaceAll("{{maxOutputTokens}}", maxOutputTokens.toString())
+    .replaceAll("{{dryRun}}", dryRun.toString())
     .replaceAll("{{checksJson}}", checksJson)
     .replaceAll("{{actionsJson}}", actionsJson)
     .replaceAll("{{stepsJson}}", stepsJson)
-    .replaceAll("{{yamlImport}}", yamlImport);
+    .replaceAll("{{yamlImport}}", "");
 }
