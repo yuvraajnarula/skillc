@@ -143,3 +143,9 @@ export function createBlockId(type: BlockType, index: number): string {
 export function isBlockOfType<T extends Block>(block: Block, type: BlockType): block is T {
   return block.type === type;
 }
+
+export interface ClassifiedBlock {
+  block: Block;
+  sourceNode: import("./ast.js").ASTNodeInfo;
+  fallbackReason?: string;
+}

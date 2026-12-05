@@ -1,11 +1,6 @@
-import type { Block, BlockType, SkillMeta, TriggerBlock, RuleBlock, StepBlock, CheckBlock, ActionBlock, BranchBlock, ReferenceBlock } from "./types.js";
+import type { Block, BlockType, SkillMeta, TriggerBlock, RuleBlock, StepBlock, CheckBlock, ActionBlock, BranchBlock, ReferenceBlock, ClassifiedBlock } from "./types.js";
 import type { ASTNodeInfo } from "./ast.js";
 import { createBlockId } from "./types.js";
-
-export interface ClassifiedBlock {
-  block: Block;
-  sourceNode: ASTNodeInfo;
-}
 
 const TRIGGER_KEYWORDS = ["trigger", "activate", "when", "phrase", "globs", "alwaysapply"];
 const STEP_KEYWORDS = ["step", "first", "then", "next", "finally", "procedure", "process"];
@@ -142,13 +137,24 @@ function extractTriggerBlocks(nodes: ASTNodeInfo[], meta: SkillMeta): Classified
 
 type SectionType = "rules" | "steps" | "checks" | "actions" | "references" | "unknown";
 
+interface HeadingAlias {
+  aliases: string[];
+  type: Exclude<SectionType, "unknown">;
+}
+
+const SECTION_ALIASES: HeadingAlias[] = [
+  { aliases: ["rule", "rules", "guideline", "guidelines", "guardrail", "guardrails", "constraint", "constraints", "policy", "policies", "standard", "standards", "convention", "conventions"], type: "rules" },
+  { aliases: ["step", "steps", "procedure", "procedures", "process", "workflow", "phase", "phases", "stage", "stages", "task", "tasks"], type: "steps" },
+  { aliases: ["check", "checks", "checklist", "checklists", "verify", "verification", "validation", "validate", "assert", "assertion", "assertions", "test", "tests", "ensure", "confirm", "confirmation"], type: "checks" },
+  { aliases: ["action", "actions", "command", "commands", "script", "scripts", "run", "execute", "execution", "cmd", "cli"], type: "actions" },
+  { aliases: ["reference", "references", "see", "refer", "doc", "docs", "documentation", "link", "links", "resource", "resources", "related", "further reading"], type: "references" },
+];
+
 function classifySectionHeading(headingText: string): SectionType {
   const words = headingText.match(/[a-z0-9]+/g) ?? [];
-  if (words.some(word => ["rule", "rules", "guideline", "guidelines"].includes(word))) return "rules";
-  if (words.some(word => ["step", "steps", "procedure", "procedures", "process", "workflow"].includes(word))) return "steps";
-  if (words.some(word => ["check", "checks", "checklist", "checklists", "verify", "verification", "validation", "test", "tests"].includes(word))) return "checks";
-  if (words.some(word => ["action", "actions", "command", "commands"].includes(word))) return "actions";
-  if (words.some(word => ["reference", "references"].includes(word)) || words[0] === "see") return "references";
+  for (const { aliases, type } of SECTION_ALIASES) {
+    if (words.some(word => aliases.includes(word))) return type;
+  }
   return "unknown";
 }
 
@@ -461,7 +467,29 @@ function extractCodeBlocks(nodes: ASTNodeInfo[]): ClassifiedBlock[] {
     };
 
     let block: Block;
-    if (sectionType !== "actions" && CHECK_KEYWORDS.some(k => lower.includes(k))) {
+    let fallbackReason: string | undefined;
+    
+    // Explicit markers in code fence content take precedence
+    if (lower.startsWith("# check:") || lower.startsWith("# verify:") || lower.startsWith("# assert:")) {
+      block = {
+        ...baseBlock,
+        id: createBlockId("Check", blocks.length),
+        type: "Check",
+        kind: "exit",
+        params: extractCheckParams(content),
+        onFail: "stop",
+      } as CheckBlock;
+      fallbackReason = "explicit check marker in code fence";
+    } else if (lower.startsWith("# action:") || lower.startsWith("# run:") || lower.startsWith("# cmd:")) {
+      block = {
+        ...baseBlock,
+        id: createBlockId("Action", blocks.length),
+        type: "Action",
+        command: extractCommand(content),
+        args: extractArgs(content),
+      } as ActionBlock;
+      fallbackReason = "explicit action marker in code fence";
+    } else if (sectionType !== "actions" && CHECK_KEYWORDS.some(k => lower.includes(k))) {
       block = {
         ...baseBlock,
         id: createBlockId("Check", blocks.length),
@@ -470,6 +498,16 @@ function extractCodeBlocks(nodes: ASTNodeInfo[]): ClassifiedBlock[] {
         params: extractCheckParams(content),
         onFail: "stop",
       } as CheckBlock;
+      fallbackReason = "check keyword heuristic in non-actions section";
+    } else if (sectionType === "unknown" && ACTION_KEYWORDS.some(k => lower.includes(k))) {
+      block = {
+        ...baseBlock,
+        id: createBlockId("Action", blocks.length),
+        type: "Action",
+        command: extractCommand(content),
+        args: extractArgs(content),
+      } as ActionBlock;
+      fallbackReason = "action keyword heuristic in unknown section";
     } else {
       block = {
         ...baseBlock,
@@ -478,9 +516,12 @@ function extractCodeBlocks(nodes: ASTNodeInfo[]): ClassifiedBlock[] {
         command: extractCommand(content),
         args: extractArgs(content),
       } as ActionBlock;
+      if (sectionType !== "actions") {
+        fallbackReason = "defaulted to Action (no section context)";
+      }
     }
     
-    blocks.push({ block, sourceNode: nodeInfo });
+    blocks.push({ block, sourceNode: nodeInfo, fallbackReason });
   }
   return blocks;
 }
