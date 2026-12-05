@@ -58,4 +58,4 @@ npm test
 
 ## References
 - See CONTRIBUTING.md for contribution guidelines
-- See docs/code-review-checklist.md for detailed checklist
+- See docs/code-review-checklist.md for detailed checklist checklist

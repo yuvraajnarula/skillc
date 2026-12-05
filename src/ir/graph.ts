@@ -64,15 +64,16 @@ function computeBlockSignature(block: Block): string {
     case "Check": {
       const c = block as any;
       const canonicalParams = canonicalize(c.params);
-      return `Check:${c.kind}:${JSON.stringify(canonicalParams)}`;
+      return `Check:${c.kind}:${JSON.stringify(canonicalParams)}:${c.onFail}`;
     }
     case "Action": {
       const a = block as any;
-      return `Action:${a.command}:${a.args.join(" ")}`;
+      const canonicalEnv = a.env ? canonicalize(a.env) : {};
+      return `Action:${a.command}:${a.args.join(" ")}:${JSON.stringify(canonicalEnv)}:${a.shell ?? false}:${a.cwd ?? ""}`;
     }
     case "Rule": {
       const r = block as any;
-      return `Rule:${r.text.slice(0, 50)}`;
+      return `Rule:${r.priority}:${r.category ?? "general"}:${r.text}`;
     }
     default:
       return `${block.type}:${block.id}`;
