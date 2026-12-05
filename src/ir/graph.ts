@@ -63,7 +63,8 @@ function computeBlockSignature(block: Block): string {
   switch (block.type) {
     case "Check": {
       const c = block as any;
-      return `Check:${c.kind}:${JSON.stringify(c.params)}`;
+      const canonicalParams = canonicalize(c.params);
+      return `Check:${c.kind}:${JSON.stringify(canonicalParams)}`;
     }
     case "Action": {
       const a = block as any;
@@ -117,11 +118,31 @@ export function compressGraph(blocks: Block[], edges: Edge[]): { blocks: Block[]
   return { blocks: newBlocks, edges: uniqueEdges };
 }
 
-export function computeIRHash(ir: Omit<SkillIR, "hash">): string {
+export function computeIRHash(ir: Pick<SkillIR, "version" | "meta" | "blocks" | "edges" | "contracts">): string {
   const hash = createHash("sha256");
-  const canonical = JSON.stringify(ir, Object.keys(ir).sort());
+  const canonical = JSON.stringify(canonicalize({
+    version: ir.version,
+    meta: ir.meta,
+    blocks: ir.blocks,
+    edges: ir.edges,
+    contracts: ir.contracts,
+  }));
   hash.update(canonical);
   return hash.digest("hex").slice(0, 16);
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalize);
+  }
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return Object.keys(record).sort().reduce<Record<string, unknown>>((result, key) => {
+      result[key] = canonicalize(record[key]);
+      return result;
+    }, {});
+  }
+  return value;
 }
 
 export function computeSourceHash(source: string): string {
