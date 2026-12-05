@@ -131,7 +131,7 @@ export function computeIRHash(ir: Pick<SkillIR, "version" | "meta" | "blocks" | 
   return hash.digest("hex").slice(0, 16);
 }
 
-function canonicalize(value: unknown): unknown {
+export function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(canonicalize);
   }
