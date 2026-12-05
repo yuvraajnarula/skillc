@@ -1,0 +1,64 @@
+{
+  "name": "@skillc/core",
+  "version": "0.1.0",
+  "description": "Core compiler & validator for Skillc",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./parse": {
+      "import": "./dist/parse/index.js",
+      "types": "./dist/parse/index.d.ts"
+    },
+    "./validate": {
+      "import": "./dist/validate/index.js",
+      "types": "./dist/validate/index.d.ts"
+    },
+    "./emit/skill": {
+      "import": "./dist/emit/skill/index.js",
+      "types": "./dist/emit/skill/index.d.ts"
+    },
+    "./emit/policy": {
+      "import": "./dist/emit/policy/index.js",
+      "types": "./dist/emit/policy/index.d.ts"
+    },
+    "./stats": {
+      "import": "./dist/stats/index.js",
+      "types": "./dist/stats/index.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx watch src/index.ts",
+    "test": "vitest run"
+  },
+  "keywords": ["skills", "compiler", "agents"],
+  "author": "yuvraajnarula30@gmail.com",
+  "license": "MIT",
+  "dependencies": {
+    "chalk": "^5.3.0",
+    "js-yaml": "^4.1.0",
+    "remark-frontmatter": "^5.0.0",
+    "remark-parse": "^11.0.0",
+    "remark-stringify": "^11.0.0",
+    "unified": "^11.0.0",
+    "tiktoken": "^1.0.12",
+    "glob": "^11.0.0",
+    "xxhashjs": "^0.2.2"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.0.0",
+    "@types/xxhashjs": "^0.2.0",
+    "typescript": "^5.5.0",
+    "tsx": "^4.16.0",
+    "vitest": "^2.0.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "type": "module"
+}

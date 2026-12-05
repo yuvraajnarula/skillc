@@ -8,15 +8,16 @@ The goal is to reduce copy/paste drift and catch obvious routing mistakes before
 
 Requires Node.js 20 or later.
 
-```powershell
+```bash
+# Cross-platform (macOS, Linux, Windows)
 npm install
 npm run build
-node .\dist\cli.js lint .\SKILL.src.md
-node .\dist\cli.js test .\SKILL.src.md `
-  --prompts "Please review this code" `
-  --negative-prompts "What is the weather?" `
-  --files src\parser\classifier.ts
-node .\dist\cli.js compile .\SKILL.src.md --output .\skill-output
+npx skillc lint SKILL.src.md
+npx skillc test SKILL.src.md \
+  --prompts "Please review this code" \
+  --negative-prompts "What is the weather?" \
+  --files src/parser/classifier.ts
+npx skillc compile SKILL.src.md --output ./skill-output
 ```
 
 By default, `compile` emits Claude and Cursor outputs. Pass `--targets claude cursor markdown` to choose targets explicitly, or `--force` to recompile an unchanged source file.
@@ -40,24 +41,24 @@ Use recognizable headings such as `## Triggers`, `## Rules`, `## Steps`, `## Che
 
 `skillc test` checks configured trigger phrases against positive and negative prompts, and configured globs against relative file paths:
 
-```powershell
-node .\dist\cli.js test .\SKILL.src.md `
-  --prompts "Please review this change" `
-  --negative-prompts "Explain how photosynthesis works" `
-  --files src\feature.ts
+```bash
+npx skillc test SKILL.src.md \
+  --prompts "Please review this change" \
+  --negative-prompts "Explain how photosynthesis works" \
+  --files src/feature.ts
 ```
 
 These are deterministic checks of the declared phrases and basic `*`, `**`, and `?` glob patterns. They do **not** simulate an agent host's model-based activation, evaluate the quality of generated answers, or measure time and token savings. Use them to catch mismatches in your trigger rules, not as a quality score.
 
 ## Commands
 
-- `lint <source>` checks required metadata and reports structural warnings.
-- `test <source>` checks positive/negative prompt examples and file-glob examples.
-- `ir <source>` prints the parsed intermediate representation as JSON.
-- `compile <source>` emits selected host formats and the SkillIR.
-- `stats <source>` compares source and generated instruction token counts.
+- `skillc lint <source>` checks required metadata and reports structural warnings.
+- `skillc test <source>` checks positive/negative prompt examples and file-glob examples.
+- `skillc ir <source>` prints the parsed intermediate representation as JSON.
+- `skillc compile <source>` emits selected host formats and the SkillIR.
+- `skillc stats <source>` compares source and generated instruction token counts.
 
-Run `node .\dist\cli.js <command> --help` for command options.
+Run `skillc <command> --help` for command options.
 
 ## Current limits
 

@@ -257,6 +257,25 @@ program
       warnings.push("No Trigger blocks found - skill may not activate");
     }
 
+    // Semantic overlap / vagueness heuristics
+    if (meta.description) {
+      const desc = meta.description.toLowerCase();
+      const genericWords = ["code", "review", "analyze", "check", "process", "handle", "manage", "work with", "help with", "assist with"];
+      const vagueCount = genericWords.filter(w => desc.includes(w)).length;
+      if (vagueCount >= 3 || (meta.description.length < 30 && vagueCount >= 1)) {
+        warnings.push("Description uses many generic terms - may reduce LLM routing precision");
+      }
+
+      // Overlap between description and trigger phrases
+      const triggerPhrases = triggers.flatMap(t => (t as any).phrases).map((p: string) => p.toLowerCase());
+      const descWords = desc.split(/\s+/).filter((w: string) => w.length > 3);
+      const phraseWords = triggerPhrases.flatMap((p: string) => p.split(/\s+/).filter((w: string) => w.length > 3));
+      const overlap = descWords.filter((w: string) => phraseWords.includes(w)).length;
+      if (overlap > 5) {
+        warnings.push("High keyword overlap between description and trigger phrases - consider diversifying");
+      }
+    }
+
     const rules = ir.blocks.filter(b => b.type === "Rule");
     const steps = ir.blocks.filter(b => b.type === "Step");
     const checks = ir.blocks.filter(b => b.type === "Check");
