@@ -4,22 +4,35 @@ import { readFileSync, writeFileSync, existsSync } from "fs";
 import { join, dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 import chalk from "chalk";
-import { parseSkillSource, extractNodesWithLocation } from "./parser/ast.js";
-import { classifyNodes } from "./parser/classifier.js";
-import type { SkillIR, SkillMeta, Block } from "./ir/types.js";
-import { buildGraph, computeIRHash, computeSourceHash } from "./ir/graph.js";
-import { compressIR } from "./ir/compress.js";
-import { writeIR, readIR, writeLockfile, shouldRecompile, createLockfile } from "./ir/serialize.js";
-import { generateScript } from "./compiler/script-synth.js";
-import { generateSkillMarkdown } from "./compiler/prose-minifier.js";
-import { emitAll } from "./emitters/index.js";
-import { analyzeTokens, evaluateTriggers } from "./analyzer/tokenizer.js";
+import {
+  parseSkillSource,
+  extractNodesWithLocation,
+  classifyNodes,
+  extractBlocks,
+  buildGraph,
+  compressGraph,
+  computeIRHash,
+  computeSourceHash,
+  serializeIR,
+  deserializeIR,
+  writeIR,
+  readIR,
+  writeLockfile,
+  shouldRecompile,
+  createLockfile,
+  generateScript,
+  generateSkillMarkdown,
+  emitAll,
+  analyzeTokens,
+  evaluateTriggers,
+  lintSkill,
+  type SkillIR,
+  type SkillMeta,
+  type Block,
+  type ClassifiedBlock,
+} from "@skillc/core";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-
-function extractBlocks(classified: Array<{ block: Block; sourceNode: any }>): Block[] {
-  return classified.map(c => c.block);
-}
 
 const program = new Command()
   .name("skillc")
@@ -28,138 +41,55 @@ const program = new Command()
 
 program
   .command("compile")
-  .description("Compile SKILL.src.md to target formats")
+  .description("Compile a skill source file")
   .argument("<source>", "Path to SKILL.src.md")
-  .option("-o, --output <dir>", "Output directory", ".")
-  .option("-t, --targets <targets...>", "Target emitters", ["claude", "cursor"])
-  .option("--script-lang <lang>", "Script language (javascript|python|auto)", "auto")
-  .option("--max-tokens <n>", "Max output tokens for scripts", "4000")
-  .option("--no-compress", "Disable compression")
-  .option("--force", "Force recompilation even when the source has not changed")
+  .option("-o, --output <dir>", "Output directory", "./skill-output")
+  .option("--targets <targets...>", "Target formats: claude, cursor, markdown", ["claude", "cursor", "markdown"])
+  .option("--script-language <lang>", "Script language: javascript, python, auto", "auto")
+  .option("--max-output-tokens <n>", "Max output tokens for generated scripts", "4000")
+  .option("--force", "Force recompile even if source unchanged", false)
+  .option("--dry-run", "Generate scripts with dry-run mode (print commands without executing)", false)
   .action(async (source, options) => {
-    try {
-      const sourcePath = resolve(source);
-      const outputDir = resolve(options.output);
-
-      if (!existsSync(sourcePath)) {
-        console.error(chalk.red(`Source not found: ${sourcePath}`));
-        process.exit(1);
-      }
-
-      const sourceContent = readFileSync(sourcePath, "utf-8");
-      console.log(chalk.blue(`Compiling ${sourcePath}...`));
-
-      if (!options.force && !shouldRecompile(sourcePath, outputDir)) {
-        console.log(chalk.yellow("No changes detected (lockfile up to date). Use --force to recompile."));
-        return;
-      }
-
-      const { meta, ast, contentLines } = parseSkillSource(sourceContent);
-      const nodes = extractNodesWithLocation(ast, sourceContent);
-      const classifiedBlocks = classifyNodes(nodes, meta);
-      const blocks = extractBlocks(classifiedBlocks);
-      const edges = buildGraph(blocks);
-      let ir: SkillIR = {
-        version: "0.1",
-        meta: meta as SkillMeta,
-        blocks,
-        edges,
-        hash: "",
-      };
-
-      ir.hash = computeIRHash(ir);
-
-      if (options.compress !== false) {
-        ir = compressIR(ir, { aggressive: false });
-        ir.hash = computeIRHash(ir);
-      }
-
-      const lockfile = createLockfile(ir, sourceContent);
-      writeLockfile(lockfile, outputDir);
-      writeIR(ir, join(outputDir, "skill.ir.json"));
-
-      console.log(chalk.gray(`  Emitting to ${options.targets.join(", ")}...`));
-      await emitAll(ir, {
-        outputDir,
-        targets: options.targets,
-        maxOutputTokens: parseInt(options.maxTokens),
-        scriptLanguage: options.scriptLang as any,
-      });
-
-      console.log(chalk.green("✓ Compilation complete"));
-      console.log(chalk.gray(`  IR hash: ${ir.hash}`));
-      console.log(chalk.gray(`  Blocks: ${ir.blocks.length}, Edges: ${ir.edges.length}`));
-    } catch (error) {
-      console.error(chalk.red("Compilation failed:"), error);
-      process.exit(1);
-    }
-  });
-
-program
-  .command("ir")
-  .description("Output the SkillIR for a source file")
-  .argument("<source>", "Path to SKILL.src.md")
-  .option("--json", "Output as JSON", true)
-  .action((source, options) => {
     const sourcePath = resolve(source);
+    const outputDir = resolve(options.output);
     const sourceContent = readFileSync(sourcePath, "utf-8");
+
+    if (!options.force && shouldRecompile(sourcePath, outputDir)) {
+      console.log(chalk.yellow("No changes detected (lockfile up to date). Use --force to recompile."));
+      return;
+    }
 
     const { meta, ast, contentLines } = parseSkillSource(sourceContent);
     const nodes = extractNodesWithLocation(ast, sourceContent);
     const classifiedBlocks = classifyNodes(nodes, meta);
     const blocks = extractBlocks(classifiedBlocks);
     const edges = buildGraph(blocks);
+    const { blocks: compressedBlocks, edges: compressedEdges } = compressGraph(blocks, edges);
 
     const ir: SkillIR = {
       version: "0.1",
       meta: meta as SkillMeta,
-      blocks,
-      edges,
-      hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
+      blocks: compressedBlocks,
+      edges: compressedEdges,
+      hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks: compressedBlocks, edges: compressedEdges }),
     };
 
-    if (options.json) {
-      console.log(JSON.stringify(ir, null, 2));
-    } else {
-      console.log(`Skill: ${ir.meta.name}`);
-      console.log(`Description: ${ir.meta.description}`);
-      console.log(`Blocks: ${ir.blocks.length}`);
-      console.log(`Edges: ${ir.edges.length}`);
-      console.log(`Hash: ${ir.hash}`);
-      for (const block of ir.blocks) {
-        console.log(`  ${block.type}: ${block.id} (confidence: ${block.confidence})`);
-      }
-    }
-  });
+    const lockfile = createLockfile(ir, sourceContent);
+    writeLockfile(lockfile, outputDir);
+    writeIR(ir, join(outputDir, "skill.ir.json"));
 
-program
-  .command("inspect")
-  .description("Inspect compiled IR file")
-  .argument("<ir-file>", "Path to skill.ir.json")
-  .action((irFile) => {
-    const ir = readIR(resolve(irFile));
-    console.log(`Skill: ${ir.meta.name}`);
-    console.log(`Version: ${ir.version}`);
-    console.log(`Hash: ${ir.hash}`);
-    console.log(`Blocks: ${ir.blocks.length}`);
-    console.log(`Edges: ${ir.edges.length}`);
-    console.log("\nBlocks:");
-    for (const block of ir.blocks) {
-      console.log(`  [${block.type}] ${block.id} (confidence: ${block.confidence.toFixed(2)})`);
-      if (block.type === "Rule") {
-        console.log(`    "${(block as any).text.slice(0, 80)}..."`);
-      } else if (block.type === "Step") {
-        console.log(`    #${(block as any).order}: ${(block as any).instruction.slice(0, 80)}`);
-      } else if (block.type === "Check") {
-        console.log(`    kind: ${(block as any).kind}, onFail: ${(block as any).onFail}`);
-      } else if (block.type === "Action") {
-        console.log(`    cmd: ${(block as any).command} ${(block as any).args.join(" ")}`);
-      }
-    }
-    console.log("\nEdges:");
-    for (const edge of ir.edges) {
-      console.log(`  ${edge.from} --${edge.type}--> ${edge.to}`);
-    }
+    const emitOptions = {
+      outputDir,
+      targets: options.targets as ("claude" | "cursor" | "markdown")[],
+      maxOutputTokens: parseInt(options.maxOutputTokens, 10),
+      scriptLanguage: options.scriptLanguage as "javascript" | "python" | "auto",
+      dryRun: options.dryRun,
+    };
+    await emitAll(ir, emitOptions);
+
+    console.log(chalk.green("✓ Compilation complete"));
+    console.log(`  IR hash: ${ir.hash}`);
+    console.log(`  Blocks: ${ir.blocks.length}, Edges: ${ir.edges.length}`);
   });
 
 program
@@ -243,54 +173,8 @@ program
       hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
     };
 
-    const errors: string[] = [];
-    const warnings: string[] = [];
-
-    if (!meta.name) errors.push("Missing required field: name");
-    if (!meta.description) errors.push("Missing required field: description");
-    if (meta.description && meta.description.length > 500) {
-      warnings.push("Description exceeds 500 chars (may affect trigger matching)");
-    }
-
-    const triggers = ir.blocks.filter(b => b.type === "Trigger");
-    if (triggers.length === 0) {
-      warnings.push("No Trigger blocks found - skill may not activate");
-    }
-
-    // Semantic overlap / vagueness heuristics
-    if (meta.description) {
-      const desc = meta.description.toLowerCase();
-      const genericWords = ["code", "review", "analyze", "check", "process", "handle", "manage", "work with", "help with", "assist with"];
-      const vagueCount = genericWords.filter(w => desc.includes(w)).length;
-      if (vagueCount >= 3 || (meta.description.length < 30 && vagueCount >= 1)) {
-        warnings.push("Description uses many generic terms - may reduce LLM routing precision");
-      }
-
-      // Overlap between description and trigger phrases
-      const triggerPhrases = triggers.flatMap(t => (t as any).phrases).map((p: string) => p.toLowerCase());
-      const descWords = desc.split(/\s+/).filter((w: string) => w.length > 3);
-      const phraseWords = triggerPhrases.flatMap((p: string) => p.split(/\s+/).filter((w: string) => w.length > 3));
-      const overlap = descWords.filter((w: string) => phraseWords.includes(w)).length;
-      if (overlap > 5) {
-        warnings.push("High keyword overlap between description and trigger phrases - consider diversifying");
-      }
-    }
-
-    const rules = ir.blocks.filter(b => b.type === "Rule");
-    const steps = ir.blocks.filter(b => b.type === "Step");
-    const checks = ir.blocks.filter(b => b.type === "Check");
-
-    const ruleTokens = rules.reduce((sum, r) => sum + (r as any).text.length, 0);
-    if (ruleTokens > 2000) {
-      warnings.push(`Rules section large (${ruleTokens} chars) - consider progressive disclosure`);
-    }
-
-    for (const check of checks) {
-      const c = check as any;
-      if (c.kind === "exit" && !c.params.command) {
-        errors.push(`Check ${c.id}: exit kind requires command param`);
-      }
-    }
+    // Use core lint function with classified blocks for fallback warnings
+    const { errors, warnings } = lintSkill(ir, classifiedBlocks);
 
     if (errors.length > 0) {
       console.log(chalk.red("Errors:"));
@@ -305,6 +189,73 @@ program
     }
 
     if (errors.length > 0) process.exit(1);
+  });
+
+program
+  .command("ir")
+  .description("Output the SkillIR for a source file")
+  .argument("<source>", "Path to SKILL.src.md")
+  .option("--json", "Output as JSON", true)
+  .action((source, options) => {
+    const sourcePath = resolve(source);
+    const sourceContent = readFileSync(sourcePath, "utf-8");
+
+    const { meta, ast, contentLines } = parseSkillSource(sourceContent);
+    const nodes = extractNodesWithLocation(ast, sourceContent);
+    const classifiedBlocks = classifyNodes(nodes, meta);
+    const blocks = extractBlocks(classifiedBlocks);
+    const edges = buildGraph(blocks);
+
+    const ir: SkillIR = {
+      version: "0.1",
+      meta: meta as SkillMeta,
+      blocks,
+      edges,
+      hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
+    };
+
+    if (options.json) {
+      console.log(JSON.stringify(ir, null, 2));
+    } else {
+      console.log(`Skill: ${ir.meta.name}`);
+      console.log(`Description: ${ir.meta.description}`);
+      console.log(`Blocks: ${ir.blocks.length}`);
+      console.log(`Edges: ${ir.edges.length}`);
+      console.log(`Hash: ${ir.hash}`);
+      for (const block of ir.blocks) {
+        console.log(`  ${block.type}: ${block.id} (confidence: ${block.confidence})`);
+      }
+    }
+  });
+
+program
+  .command("inspect")
+  .description("Inspect compiled IR file")
+  .argument("<ir-file>", "Path to skill.ir.json")
+  .action((irFile) => {
+    const ir = readIR(resolve(irFile));
+    console.log(`Skill: ${ir.meta.name}`);
+    console.log(`Version: ${ir.version}`);
+    console.log(`Hash: ${ir.hash}`);
+    console.log(`Blocks: ${ir.blocks.length}`);
+    console.log(`Edges: ${ir.edges.length}`);
+    console.log("\nBlocks:");
+    for (const block of ir.blocks) {
+      console.log(`  [${block.type}] ${block.id} (confidence: ${block.confidence.toFixed(2)})`);
+      if (block.type === "Rule") {
+        console.log(`    "${(block as any).text.slice(0, 80)}..."`);
+      } else if (block.type === "Step") {
+        console.log(`    #${(block as any).order}: ${(block as any).instruction.slice(0, 80)}`);
+      } else if (block.type === "Check") {
+        console.log(`    kind: ${(block as any).kind}, onFail: ${(block as any).onFail}`);
+      } else if (block.type === "Action") {
+        console.log(`    cmd: ${(block as any).command} ${(block as any).args.join(" ")}`);
+      }
+    }
+    console.log("\nEdges:");
+    for (const edge of ir.edges) {
+      console.log(`  ${edge.from} --${edge.type}--> ${edge.to}`);
+    }
   });
 
 program
@@ -329,20 +280,22 @@ program
       hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
     };
 
-    const optimized = generateSkillMarkdown(ir, { maxTokens: 150 });
-    const analysis = analyzeTokens(sourceContent, optimized);
+    const { originalTokens, optimizedTokens, savings, savingsPercent } = analyzeTokens(
+      sourceContent,
+      generateSkillMarkdown(ir, { maxTokens: 5000 })
+    );
 
-    console.log(chalk.bold("Token Analysis"));
-    console.log(`  Original: ${analysis.originalTokens} tokens`);
-    console.log(`  Optimized: ${analysis.optimizedTokens} tokens`);
-    console.log(`  Savings: ${analysis.savings} tokens (${analysis.savingsPercent.toFixed(1)}%)`);
-    console.log(`\nBlocks: ${ir.blocks.length}`);
-    console.log(`  Triggers: ${ir.blocks.filter(b => b.type === "Trigger").length}`);
-    console.log(`  Rules: ${ir.blocks.filter(b => b.type === "Rule").length}`);
-    console.log(`  Steps: ${ir.blocks.filter(b => b.type === "Step").length}`);
-    console.log(`  Checks: ${ir.blocks.filter(b => b.type === "Check").length}`);
-    console.log(`  Actions: ${ir.blocks.filter(b => b.type === "Action").length}`);
-    console.log(`  References: ${ir.blocks.filter(b => b.type === "Reference").length}`);
+    console.log("Token Analysis");
+    console.log(`  Original: ${originalTokens} tokens`);
+    console.log(`  Optimized: ${optimizedTokens} tokens`);
+    console.log(`  Savings: ${savings} tokens (${savingsPercent.toFixed(1)}%)`);
+    console.log();
+    console.log(`Blocks: ${ir.blocks.length}`);
+    const types = ["Trigger", "Rule", "Step", "Check", "Action", "Reference", "Script", "Macro"] as const;
+    for (const type of types) {
+      const count = ir.blocks.filter(b => b.type === type).length;
+      if (count > 0) console.log(`  ${type}s: ${count}`);
+    }
   });
 
 program.parse();
