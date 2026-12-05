@@ -1,4 +1,5 @@
 import { encoding_for_model, TiktokenModel } from "tiktoken";
+import type { SkillIR, TriggerBlock } from "../ir/types.js";
 
 export interface TokenAnalysis {
   originalTokens: number;
@@ -29,37 +30,76 @@ export function analyzeTokens(original: string, optimized: string): TokenAnalysi
   };
 }
 
-export function estimateActivationRate(ir: any, goldenPrompts: string[]): number {
-  if (goldenPrompts.length === 0) return 1.0;
+export interface TriggerTestCases {
+  positivePrompts?: string[];
+  negativePrompts?: string[];
+  filePaths?: string[];
+}
 
-  let matches = 0;
-  const triggers = ir.blocks.filter((b: any) => b.type === "Trigger") as any[];
+export interface TriggerTestResult {
+  positivePrompts: Array<{ prompt: string; matched: boolean }>;
+  negativePrompts: Array<{ prompt: string; matched: boolean }>;
+  filePaths: Array<{ path: string; matched: boolean }>;
+  passed: boolean;
+}
 
-  for (const prompt of goldenPrompts) {
-    const lowerPrompt = prompt.toLowerCase();
-    for (const trigger of triggers) {
-      for (const phrase of trigger.phrases) {
-        if (lowerPrompt.includes(phrase.toLowerCase())) {
-          matches++;
-          break;
-        }
+export function evaluateTriggers(ir: Pick<SkillIR, "blocks">, cases: TriggerTestCases): TriggerTestResult {
+  const triggers = ir.blocks.filter((block): block is TriggerBlock => block.type === "Trigger");
+  const positivePrompts = (cases.positivePrompts ?? []).map(prompt => ({
+    prompt,
+    matched: matchesPrompt(prompt, triggers),
+  }));
+  const negativePrompts = (cases.negativePrompts ?? []).map(prompt => ({
+    prompt,
+    matched: matchesPrompt(prompt, triggers),
+  }));
+  const filePaths = (cases.filePaths ?? []).map(path => ({
+    path,
+    matched: triggers.some(trigger => trigger.globs.some(glob => matchesGlob(path, glob))),
+  }));
+
+  return {
+    positivePrompts,
+    negativePrompts,
+    filePaths,
+    passed:
+      positivePrompts.every(result => result.matched) &&
+      negativePrompts.every(result => !result.matched) &&
+      filePaths.every(result => result.matched),
+  };
+}
+
+function matchesPrompt(prompt: string, triggers: TriggerBlock[]): boolean {
+  const normalizedPrompt = prompt.toLowerCase();
+  return triggers.some(trigger =>
+    trigger.alwaysApply ||
+    trigger.phrases.some(phrase => phrase.trim() !== "" && normalizedPrompt.includes(phrase.toLowerCase()))
+  );
+}
+
+function matchesGlob(path: string, glob: string): boolean {
+  const normalizedPath = path.replace(/\\/g, "/").replace(/^\.\//, "");
+  let pattern = "^";
+
+  for (let index = 0; index < glob.length; index++) {
+    const character = glob[index];
+    if (character === undefined) continue;
+    if (character === "*" && glob[index + 1] === "*") {
+      if (glob[index + 2] === "/") {
+        pattern += "(?:.*/)?";
+        index += 2;
+      } else {
+        pattern += ".*";
+        index++;
       }
-      for (const glob of trigger.globs) {
-        if (matchGlob(lowerPrompt, glob)) {
-          matches++;
-          break;
-        }
-      }
+    } else if (character === "*") {
+      pattern += "[^/]*";
+    } else if (character === "?") {
+      pattern += "[^/]";
+    } else {
+      pattern += character.replace(/[|\\{}()[\]^$+?.]/g, "\\$&");
     }
   }
 
-  return matches / goldenPrompts.length;
-}
-
-function matchGlob(text: string, glob: string): boolean {
-  const regex = glob
-    .replace(/\./g, "\\.")
-    .replace(/\*/g, ".*")
-    .replace(/\?/g, ".");
-  return new RegExp(regex).test(text);
+  return new RegExp(`${pattern}$`).test(normalizedPath);
 }

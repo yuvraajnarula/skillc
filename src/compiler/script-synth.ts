@@ -1,4 +1,4 @@
-import type { Block, SkillIR, CheckBlock, ActionBlock, StepBlock } from "../ir/types.js";
+import type { SkillIR, CheckBlock, ActionBlock, StepBlock } from "../ir/types.js";
 
 export interface ScriptTemplate {
   language: "javascript" | "python";
@@ -18,9 +18,8 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { spawnSync } from "child_process";
-import yaml from "js-yaml";
+{{yamlImport}}
 
-// Install js-yaml in the generated script's environment to enable YAML checks.
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const MAX_OUTPUT_TOKENS = {{maxOutputTokens}};
@@ -199,11 +198,10 @@ import subprocess
 import sys
 import os
 import re
-import yaml
+{{yamlImport}}
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
-# Install PyYAML with python -m pip install PyYAML to enable YAML checks.
 MAX_OUTPUT_TOKENS = {{maxOutputTokens}}
 SPILL_DIR = "/tmp"
 
@@ -370,6 +368,11 @@ export function generateScript(ir: SkillIR, language: "javascript" | "python", m
     instruction: s.instruction,
     order: s.order,
   })), null, 2);
+  const yamlImport = checks.some(check => check.kind === "yaml")
+    ? language === "javascript"
+      ? 'import yaml from "js-yaml";\n// Install js-yaml with npm install js-yaml to enable YAML checks.'
+      : "import yaml\n# Install PyYAML with python -m pip install PyYAML to enable YAML checks."
+    : "";
 
   return template.runnerTemplate
     .replaceAll("{{skillName}}", ir.meta.name)
@@ -377,5 +380,6 @@ export function generateScript(ir: SkillIR, language: "javascript" | "python", m
     .replaceAll("{{maxOutputTokens}}", maxOutputTokens.toString())
     .replaceAll("{{checksJson}}", checksJson)
     .replaceAll("{{actionsJson}}", actionsJson)
-    .replaceAll("{{stepsJson}}", stepsJson);
+    .replaceAll("{{stepsJson}}", stepsJson)
+    .replaceAll("{{yamlImport}}", yamlImport);
 }

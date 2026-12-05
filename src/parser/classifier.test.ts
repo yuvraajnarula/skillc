@@ -81,4 +81,22 @@ description: example skill
 
     expect(blocks.filter(block => block.type === "Action")).toHaveLength(0);
   });
+
+  it("assigns stable, unique block IDs across compilations", () => {
+    const source = `---
+name: example
+description: example skill
+---
+
+## Rules
+- First rule.
+- Second rule.
+`;
+    const first = classify(source);
+    const second = classify(source);
+    const firstIds = first.map(block => block.id);
+
+    expect(firstIds).toEqual(second.map(block => block.id));
+    expect(new Set(firstIds).size).toBe(firstIds.length);
+  });
 });

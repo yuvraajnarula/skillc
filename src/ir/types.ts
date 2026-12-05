@@ -137,7 +137,7 @@ export interface Lockfile {
 }
 
 export function createBlockId(type: BlockType, index: number): string {
-  return `${type.toLowerCase()}-${index}-${crypto.randomUUID().slice(0, 8)}`;
+  return `${type.toLowerCase()}-${index}`;
 }
 
 export function isBlockOfType<T extends Block>(block: Block, type: BlockType): block is T {

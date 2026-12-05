@@ -632,6 +632,13 @@ export function classifyNodes(nodes: ASTNodeInfo[], meta: SkillMeta): Classified
 
   // Sort by source position
   uniqueBlocks.sort((a, b) => a.block.sourceRef.startLine - b.block.sourceRef.startLine);
+  const indexes = new Map<BlockType, number>();
+  for (const classified of uniqueBlocks) {
+    const type = classified.block.type;
+    const index = indexes.get(type) ?? 0;
+    classified.block.id = createBlockId(type, index);
+    indexes.set(type, index + 1);
+  }
   
   return uniqueBlocks;
 }

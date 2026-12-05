@@ -13,7 +13,7 @@ import { writeIR, readIR, writeLockfile, shouldRecompile, createLockfile } from 
 import { generateScript } from "./compiler/script-synth.js";
 import { generateSkillMarkdown } from "./compiler/prose-minifier.js";
 import { emitAll } from "./emitters/index.js";
-import { analyzeTokens, estimateActivationRate } from "./analyzer/tokenizer.js";
+import { analyzeTokens, evaluateTriggers } from "./analyzer/tokenizer.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -23,7 +23,7 @@ function extractBlocks(classified: Array<{ block: Block; sourceNode: any }>): Bl
 
 const program = new Command()
   .name("skillc")
-  .description("Skill Compiler - Parse SKILL.src.md → SkillIR → emit micro-router SKILL.md + zero-dep scripts")
+  .description("Compile Markdown workflows to typed SkillIR, validated skill files, and optional runner scripts")
   .version("0.1.0");
 
 program
@@ -35,7 +35,7 @@ program
   .option("--script-lang <lang>", "Script language (javascript|python|auto)", "auto")
   .option("--max-tokens <n>", "Max output tokens for scripts", "4000")
   .option("--no-compress", "Disable compression")
-  .option("--llm", "Use LLM for low-confidence classification (experimental)")
+  .option("--force", "Force recompilation even when the source has not changed")
   .action(async (source, options) => {
     try {
       const sourcePath = resolve(source);
@@ -49,7 +49,7 @@ program
       const sourceContent = readFileSync(sourcePath, "utf-8");
       console.log(chalk.blue(`Compiling ${sourcePath}...`));
 
-      if (!options.llm && !shouldRecompile(sourcePath, outputDir)) {
+      if (!options.force && !shouldRecompile(sourcePath, outputDir)) {
         console.log(chalk.yellow("No changes detected (lockfile up to date). Use --force to recompile."));
         return;
       }
@@ -164,9 +164,11 @@ program
 
 program
   .command("test")
-  .description("Run trigger safety tests")
+  .description("Test configured trigger phrases and file globs against examples")
   .argument("<source>", "Path to SKILL.src.md")
-  .option("--prompts <prompts...>", "Golden prompts to test activation")
+  .option("--prompts <prompts...>", "Positive prompts expected to match trigger phrases")
+  .option("--negative-prompts <prompts...>", "Negative prompts expected not to match trigger phrases")
+  .option("--files <paths...>", "File paths expected to match configured globs")
   .action((source, options) => {
     const sourcePath = resolve(source);
     const sourceContent = readFileSync(sourcePath, "utf-8");
@@ -185,20 +187,38 @@ program
       hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
     };
 
-    const prompts = options.prompts || [
-      `help with ${meta.name}`,
-      `how to ${meta.name}`,
-      `${meta.name} guide`,
-    ];
-
-    const rate = estimateActivationRate(ir, prompts);
-    console.log(`Activation rate: ${(rate * 100).toFixed(1)}%`);
-    console.log(`Tested ${prompts.length} prompts`);
-
-    if (rate < 1.0) {
-      console.log(chalk.yellow("Warning: Some golden prompts did not trigger the skill"));
-      process.exit(1);
+    const cases = {
+      positivePrompts: options.prompts ?? [],
+      negativePrompts: options.negativePrompts ?? [],
+      filePaths: options.files ?? [],
+    };
+    const testCount = cases.positivePrompts.length + cases.negativePrompts.length + cases.filePaths.length;
+    if (testCount === 0) {
+      console.error(chalk.red("Provide at least one --prompts, --negative-prompts, or --files case."));
+      process.exitCode = 1;
+      return;
     }
+
+    const report = evaluateTriggers(ir, cases);
+    let passed = 0;
+    const total = testCount;
+
+    for (const result of report.positivePrompts) {
+      if (result.matched) passed++;
+      console.log(`${result.matched ? chalk.green("PASS") : chalk.red("FAIL")} positive prompt: ${result.prompt}`);
+    }
+    for (const result of report.negativePrompts) {
+      if (!result.matched) passed++;
+      console.log(`${result.matched ? chalk.red("FAIL") : chalk.green("PASS")} negative prompt: ${result.prompt}`);
+    }
+    for (const result of report.filePaths) {
+      if (result.matched) passed++;
+      console.log(`${result.matched ? chalk.green("PASS") : chalk.red("FAIL")} file glob: ${result.path}`);
+    }
+
+    console.log(`Trigger rule tests: ${passed}/${total} passed`);
+    console.log(chalk.gray("These deterministic checks do not invoke an agent model or measure task quality."));
+    if (!report.passed) process.exitCode = 1;
   });
 
 program

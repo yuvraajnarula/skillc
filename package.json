@@ -1,7 +1,7 @@
 {
   "name": "skillc",
   "version": "0.1.0",
-  "description": "Skill Compiler - Parse SKILL.src.md → SkillIR → emit micro-router SKILL.md + zero-dep scripts",
+  "description": "Compile Markdown workflows to typed SkillIR, validated skill files, and optional runner scripts",
   "main": "dist/cli.js",
   "bin": {
     "skillc": "./dist/cli.js"
