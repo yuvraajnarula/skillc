@@ -1,0 +1,636 @@
+import type { Block, BlockType, SkillMeta, TriggerBlock, RuleBlock, StepBlock, CheckBlock, ActionBlock, BranchBlock, ReferenceBlock } from "../ir/types.js";
+import type { ASTNodeInfo } from "./ast.js";
+import { createBlockId } from "../ir/types.js";
+
+export interface ClassifiedBlock {
+  block: Block;
+  sourceNode: ASTNodeInfo;
+}
+
+const TRIGGER_KEYWORDS = ["trigger", "activate", "when", "phrase", "globs", "alwaysapply"];
+const STEP_KEYWORDS = ["step", "first", "then", "next", "finally", "procedure", "process"];
+const CHECK_KEYWORDS = ["check", "verify", "assert", "validate", "ensure", "confirm", "must", "should"];
+const ACTION_KEYWORDS = ["run", "execute", "command", "script", "bash", "shell"];
+const BRANCH_KEYWORDS = ["if", "when", "unless", "on failure", "on success", "on error"];
+const REFERENCE_KEYWORDS = ["see", "reference", "refer to", "documentation", "docs/"];
+
+function computeSourceHash(content: string): string {
+  let hash = 0;
+  for (let i = 0; i < content.length; i++) {
+    const char = content.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash = hash & hash;
+  }
+  return Math.abs(hash).toString(16);
+}
+
+function getHeadingText(heading: any): string {
+  return heading.children
+    .filter((c: any) => c.type === "text")
+    .map((c: any) => c.value)
+    .join("");
+}
+
+function isFencedCodeBlock(node: any): boolean {
+  return node.type === "code" && !!node.lang;
+}
+
+function extractParagraphText(node: any): string {
+  if (node.type === "paragraph") {
+    return node.children
+      .filter((c: any) => c.type === "text")
+      .map((c: any) => c.value)
+      .join("");
+  }
+  return "";
+}
+
+function extractListItemText(item: any): string {
+  if (item.type === "listItem") {
+    // Get text from all paragraphs in the list item
+    const paragraphs = item.children?.filter((c: any) => c.type === "paragraph") || [];
+    return paragraphs.map(extractParagraphText).join(" ");
+  }
+  return "";
+}
+
+function extractTriggerBlocks(nodes: ASTNodeInfo[], meta: SkillMeta): ClassifiedBlock[] {
+  const blocks: ClassifiedBlock[] = [];
+  const metadataGlobs = Array.isArray(meta.globs)
+    ? meta.globs.filter((glob): glob is string => typeof glob === "string")
+    : [];
+  const frontmatterNode = nodes.find(nodeInfo => (nodeInfo.node as any).type === "yaml");
+  
+  for (let i = 0; i < nodes.length; i++) {
+    const nodeInfo = nodes[i];
+    if (!nodeInfo) continue;
+    const node = nodeInfo.node as any;
+    if (node.type !== "heading") continue;
+    
+    const text = getHeadingText(node).toLowerCase();
+    if (!text.includes("trigger")) continue;
+    
+    // Look at following paragraphs for trigger info
+    const phrasesSet = new Set<string>();
+    const globsSet = new Set(blocks.length === 0 ? metadataGlobs : []);
+    let when: string | undefined;
+    
+    for (let j = i + 1; j < nodes.length; j++) {
+      const nextNodeInfo = nodes[j];
+      if (!nextNodeInfo) continue;
+      const nextNode = nextNodeInfo.node as any;
+      if (nextNode.type === "heading") break;
+      
+      const content = extractAllText(nextNode);
+      const lower = content.toLowerCase();
+      
+      if (lower.startsWith("phrase:") || lower.startsWith("trigger:")) {
+        const extracted = extractPhrases(content);
+        for (const p of extracted) phrasesSet.add(p);
+      } else if (lower.startsWith("glob:") || lower.startsWith("globs:")) {
+        const extracted = extractGlobs(content);
+        for (const g of extracted) globsSet.add(g);
+      } else if (lower.startsWith("when:")) {
+        when = extractWhen(content);
+      }
+    }
+    
+    const sourceHash = computeSourceHash(nodeInfo.content);
+    blocks.push({
+      block: {
+        id: createBlockId("Trigger", blocks.length),
+        type: "Trigger",
+        phrases: Array.from(phrasesSet),
+        globs: Array.from(globsSet),
+        when,
+        alwaysApply: meta.alwaysApply || false,
+        sourceRef: {
+          startLine: nodeInfo.startLine,
+          endLine: nodeInfo.endLine,
+          sourceHash,
+        },
+        confidence: 0.9,
+      } as TriggerBlock,
+      sourceNode: nodeInfo,
+    });
+  }
+
+  if (blocks.length === 0 && (metadataGlobs.length > 0 || meta.alwaysApply)) {
+    const sourceNode = frontmatterNode ?? nodes[0];
+    if (sourceNode) {
+      blocks.push({
+        block: {
+          id: createBlockId("Trigger", 0),
+          type: "Trigger",
+          phrases: [],
+          globs: metadataGlobs,
+          alwaysApply: meta.alwaysApply || false,
+          sourceRef: {
+            startLine: sourceNode.startLine,
+            endLine: sourceNode.endLine,
+            sourceHash: computeSourceHash(sourceNode.content),
+          },
+          confidence: 0.9,
+        } as TriggerBlock,
+        sourceNode,
+      });
+    }
+  }
+  
+  return blocks;
+}
+
+type SectionType = "rules" | "steps" | "checks" | "actions" | "references" | "unknown";
+
+function classifySectionHeading(headingText: string): SectionType {
+  if (headingText.includes("rule") || headingText.includes("guideline")) return "rules";
+  if (headingText.includes("step") || headingText.includes("procedure") || headingText.includes("process")) return "steps";
+  if (headingText.includes("check") || headingText.includes("verify")) return "checks";
+  if (headingText.includes("action") || headingText.includes("command")) return "actions";
+  if (headingText.includes("reference") || headingText.includes("see")) return "references";
+  return "unknown";
+}
+
+function extractSectionBlocks(nodes: ASTNodeInfo[], meta: SkillMeta): ClassifiedBlock[] {
+  const blocks: ClassifiedBlock[] = [];
+  let stepCounter = 0;
+  let ruleCounter = 0;
+  let checkCounter = 0;
+  let actionCounter = 0;
+  let refCounter = 0;
+
+  for (let i = 0; i < nodes.length; i++) {
+    const nodeInfo = nodes[i];
+    if (!nodeInfo) continue;
+    const node = nodeInfo.node as any;
+    if (node.type !== "heading") continue;
+    
+    const headingText = getHeadingText(node).toLowerCase();
+    const level = node.depth;
+    if (level > 2) continue;
+    
+    // Determine section type
+    const sectionType = classifySectionHeading(headingText);
+    
+    // Collect list items until next heading
+    const listItems: ASTNodeInfo[] = [];
+    for (let j = i + 1; j < nodes.length; j++) {
+      const nextNodeInfo = nodes[j];
+      if (!nextNodeInfo) continue;
+      const nextNode = nextNodeInfo.node as any;
+      if (nextNode.type === "heading") break;
+      if (nextNode.type === "listItem") {
+        listItems.push(nextNodeInfo);
+      }
+    }
+    
+    if (listItems.length === 0) continue;
+    
+    // Parse based on section type
+    if (sectionType === "rules") {
+      const ruleBlocks = parseRulesFromItems(listItems, ruleCounter);
+      blocks.push(...ruleBlocks);
+      ruleCounter += ruleBlocks.length;
+    } else if (sectionType === "steps") {
+      const stepBlocks = parseStepsFromItems(getTopLevelListItems(listItems), stepCounter);
+      blocks.push(...stepBlocks);
+      stepCounter += stepBlocks.length;
+    } else if (sectionType === "checks") {
+      const checkBlocks = parseChecksFromItems(listItems, checkCounter);
+      blocks.push(...checkBlocks);
+      checkCounter += checkBlocks.length;
+    } else if (sectionType === "actions") {
+      const actionBlocks = parseActionsFromItems(listItems, actionCounter);
+      blocks.push(...actionBlocks);
+      actionCounter += actionBlocks.length;
+    } else if (sectionType === "references") {
+      const refBlocks = parseReferencesFromItems(listItems, refCounter);
+      blocks.push(...refBlocks);
+      refCounter += refBlocks.length;
+    }
+  }
+  
+  return blocks;
+}
+
+function getTopLevelListItems(items: ASTNodeInfo[]): ASTNodeInfo[] {
+  return items.filter(item => !items.some(parent =>
+    parent !== item &&
+    parent.startLine <= item.startLine &&
+    parent.endLine >= item.endLine &&
+    (parent.startLine < item.startLine || parent.endLine > item.endLine)
+  ));
+}
+
+function extractStepItemText(item: any, depth = 0): string {
+  const lines: string[] = [];
+  for (const child of item.children ?? []) {
+    if (child.type === "paragraph") {
+      const text = extractParagraphText(child).trim();
+      if (text) lines.push(depth === 0 ? text : `${"  ".repeat(depth)}- ${text}`);
+    } else if (child.type === "list") {
+      for (const nestedItem of child.children ?? []) {
+        const text = extractStepItemText(nestedItem, depth + 1);
+        if (text) lines.push(text);
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+function parseRulesFromItems(items: ASTNodeInfo[], startPriority: number): ClassifiedBlock[] {
+  const blocks: ClassifiedBlock[] = [];
+  let priority = startPriority;
+  
+  for (const itemInfo of items) {
+    const text = extractListItemText(itemInfo.node as any).trim();
+    if (!text) continue;
+    
+    const sourceHash = computeSourceHash(text);
+    blocks.push({
+      block: {
+        id: createBlockId("Rule", blocks.length),
+        type: "Rule",
+        text,
+        priority: priority++,
+        sourceRef: {
+          startLine: itemInfo.startLine,
+          endLine: itemInfo.endLine,
+          sourceHash,
+        },
+        confidence: 0.8,
+      } as RuleBlock,
+      sourceNode: itemInfo,
+    });
+  }
+  
+  return blocks;
+}
+
+function parseStepsFromItems(items: ASTNodeInfo[], startOrder: number): ClassifiedBlock[] {
+  const blocks: ClassifiedBlock[] = [];
+  let order = startOrder;
+  
+  for (const itemInfo of items) {
+    const text = extractStepItemText(itemInfo.node as any).trim();
+    if (!text) continue;
+    
+    const sourceHash = computeSourceHash(text);
+    blocks.push({
+      block: {
+        id: createBlockId("Step", blocks.length),
+        type: "Step",
+        instruction: text,
+        order: order++,
+        sourceRef: {
+          startLine: itemInfo.startLine,
+          endLine: itemInfo.endLine,
+          sourceHash,
+        },
+        confidence: 0.85,
+      } as StepBlock,
+      sourceNode: itemInfo,
+    });
+  }
+  
+  return blocks;
+}
+
+function parseChecksFromItems(items: ASTNodeInfo[], startCounter: number): ClassifiedBlock[] {
+  const blocks: ClassifiedBlock[] = [];
+  
+  for (const itemInfo of items) {
+    const text = extractListItemText(itemInfo.node as any).trim();
+    if (!text) continue;
+    
+    const lower = text.toLowerCase();
+    let kind: "file" | "json" | "yaml" | "regex" | "exit" | "content" = "content";
+    const params: Record<string, unknown> = {};
+    
+    if (lower.startsWith("file:")) {
+      kind = "file";
+      const pathMatch = text.match(/file:\s*(.+)/i);
+      if (pathMatch && pathMatch[1]) params.path = pathMatch[1].trim();
+    } else if (lower.startsWith("json:")) {
+      kind = "json";
+      const pathMatch = text.match(/json:\s*(.+)/i);
+      if (pathMatch && pathMatch[1]) params.path = pathMatch[1].trim();
+    } else if (lower.startsWith("yaml:") || lower.startsWith("yml:")) {
+      kind = "yaml";
+      const pathMatch = text.match(/ya?ml:\s*(.+)/i);
+      if (pathMatch && pathMatch[1]) params.path = pathMatch[1].trim();
+    } else if (lower.startsWith("exit:") || lower.startsWith("command:")) {
+      kind = "exit";
+      const cmdMatch = text.match(/(?:exit|command):\s*(.+)/i);
+      if (cmdMatch && cmdMatch[1]) {
+        const parts = cmdMatch[1].trim().split(/\s+/);
+        params.command = parts[0];
+        params.args = parts.slice(1);
+      }
+    } else if (lower.startsWith("regex:") || lower.startsWith("pattern:")) {
+      kind = "regex";
+      const patternMatch = text.match(/(?:regex|pattern):\s*(.+)/i);
+      if (patternMatch && patternMatch[1]) params.pattern = patternMatch[1].trim();
+    } else if (lower.startsWith("content:") || lower.startsWith("contains:")) {
+      kind = "content";
+      const containsMatch = text.match(/(?:content|contains):\s*(.+)/i);
+      if (containsMatch && containsMatch[1]) {
+        const contentParts = containsMatch[1].split(" ");
+        params.path = contentParts[0];
+        params.contains = contentParts.slice(1).join(" ").trim();
+      }
+    }
+    
+    const sourceHash = computeSourceHash(text);
+    blocks.push({
+      block: {
+        id: createBlockId("Check", blocks.length),
+        type: "Check",
+        kind,
+        params,
+        onFail: "stop",
+        sourceRef: {
+          startLine: itemInfo.startLine,
+          endLine: itemInfo.endLine,
+          sourceHash,
+        },
+        confidence: 0.85,
+      } as CheckBlock,
+      sourceNode: itemInfo,
+    });
+  }
+  
+  return blocks;
+}
+
+function parseActionsFromItems(items: ASTNodeInfo[], startCounter: number): ClassifiedBlock[] {
+  const blocks: ClassifiedBlock[] = [];
+  
+  for (const itemInfo of items) {
+    const text = extractListItemText(itemInfo.node as any).trim();
+    if (!text) continue;
+    if (text.startsWith("```")) continue;
+    
+    const parts = text.split(/\s+/);
+    const command = parts[0];
+    const args = parts.slice(1);
+    
+    const sourceHash = computeSourceHash(text);
+    blocks.push({
+      block: {
+        id: createBlockId("Action", blocks.length),
+        type: "Action",
+        command,
+        args,
+        sourceRef: {
+          startLine: itemInfo.startLine,
+          endLine: itemInfo.endLine,
+          sourceHash,
+        },
+        confidence: 0.8,
+      } as ActionBlock,
+      sourceNode: itemInfo,
+    });
+  }
+  
+  return blocks;
+}
+
+function parseReferencesFromItems(items: ASTNodeInfo[], startCounter: number): ClassifiedBlock[] {
+  const blocks: ClassifiedBlock[] = [];
+  
+  for (const itemInfo of items) {
+    const text = extractListItemText(itemInfo.node as any).trim();
+    if (!text) continue;
+    
+    const path = extractReferencePath(text);
+    const summary = extractReferenceSummary(text);
+    
+    const sourceHash = computeSourceHash(text);
+    blocks.push({
+      block: {
+        id: createBlockId("Reference", blocks.length),
+        type: "Reference",
+        path,
+        summary,
+        sourceRef: {
+          startLine: itemInfo.startLine,
+          endLine: itemInfo.endLine,
+          sourceHash,
+        },
+        confidence: 0.8,
+      } as ReferenceBlock,
+      sourceNode: itemInfo,
+    });
+  }
+  
+  return blocks;
+}
+
+function extractCodeBlocks(nodes: ASTNodeInfo[]): ClassifiedBlock[] {
+  const blocks: ClassifiedBlock[] = [];
+  let sectionType: SectionType = "unknown";
+  
+  for (const nodeInfo of nodes) {
+    const node = nodeInfo.node as any;
+    if (node.type === "heading") {
+      sectionType = node.depth <= 2 ? classifySectionHeading(getHeadingText(node).toLowerCase()) : "unknown";
+      continue;
+    }
+    if (!isFencedCodeBlock(nodeInfo.node)) continue;
+    
+    const codeNode = nodeInfo.node as any;
+    const lang = codeNode.lang?.toLowerCase() || "";
+    const content = codeNode.value;
+    const sourceHash = computeSourceHash(nodeInfo.content);
+    
+    if (!["bash", "sh", "shell", "zsh", "fish", "json", "yaml", "yml"].includes(lang)) {
+      continue;
+    }
+    
+    const lower = content.toLowerCase();
+    const baseBlock = {
+      id: createBlockId("Action", blocks.length),
+      sourceRef: {
+        startLine: nodeInfo.startLine,
+        endLine: nodeInfo.endLine,
+        sourceHash,
+      },
+      confidence: 0.8,
+    };
+
+    let block: Block;
+    if (sectionType !== "actions" && CHECK_KEYWORDS.some(k => lower.includes(k))) {
+      block = {
+        ...baseBlock,
+        id: createBlockId("Check", blocks.length),
+        type: "Check",
+        kind: lang === "json" ? "json" : lang === "yaml" || lang === "yml" ? "yaml" : "exit",
+        params: extractCheckParams(content),
+        onFail: "stop",
+      } as CheckBlock;
+    } else {
+      block = {
+        ...baseBlock,
+        id: createBlockId("Action", blocks.length),
+        type: "Action",
+        command: extractCommand(content),
+        args: extractArgs(content),
+      } as ActionBlock;
+    }
+    
+    blocks.push({ block, sourceNode: nodeInfo });
+  }
+  return blocks;
+}
+
+function extractAllText(node: any): string {
+  if (node.type === "text") return node.value;
+  if (node.type === "paragraph") return extractParagraphText(node);
+  if (node.children) {
+    return node.children.map(extractAllText).join(" ");
+  }
+  return "";
+}
+
+function extractPhrases(content: string): string[] {
+  const phrases: string[] = [];
+  const phraseMatches = content.match(/(?:phrase|trigger)[:\s]+([^\n]+)/gi);
+  if (phraseMatches) {
+    for (const m of phraseMatches) {
+      const cleaned = m.replace(/^(?:phrase|trigger)[:\s]+/i, "").trim();
+      // Remove quotes and split by comma
+      const unquoted = cleaned.replace(/["']/g, "");
+      const split = unquoted.split(",").map(p => p.trim()).filter(p => p);
+      phrases.push(...split);
+    }
+  }
+  return phrases;
+}
+
+function extractGlobs(content: string): string[] {
+  const globs: string[] = [];
+  const globMatches = content.match(/(?:glob|globs)[:\s]+([^\n]+)/gi);
+  if (globMatches) {
+    for (const m of globMatches) {
+      const cleaned = m.replace(/^(?:glob|globs)[:\s]+/i, "").trim();
+      if (cleaned) globs.push(...cleaned.split(/\s*,\s*/));
+    }
+  }
+  return globs;
+}
+
+function extractWhen(content: string): string | undefined {
+  const match = content.match(/when[:\s]+([^\n]+)/i);
+  return match?.[1]?.trim();
+}
+
+function cleanInstruction(content: string): string {
+  return content
+    .replace(/^[\s\-\*\d\.]+\s*/, "")
+    .replace(/^#{1,6}\s*/, "")
+    .trim();
+}
+
+function inferCheckKind(content: string, nodeInfo: ASTNodeInfo): "file" | "json" | "yaml" | "regex" | "exit" | "content" {
+  const lower = content.toLowerCase();
+  if (isFencedCodeBlock(nodeInfo.node)) {
+    const lang = (nodeInfo.node as any).lang?.toLowerCase();
+    if (lang === "json") return "json";
+    if (["yaml", "yml"].includes(lang || "")) return "yaml";
+    if (["bash", "sh", "shell"].includes(lang || "")) return "exit";
+  }
+  if (lower.includes("file") || lower.includes("exist")) return "file";
+  if (lower.includes("json")) return "json";
+  if (lower.includes("yaml") || lower.includes("yml")) return "yaml";
+  if (lower.includes("regex") || lower.includes("pattern")) return "regex";
+  if (lower.includes("exit") || lower.includes("return code")) return "exit";
+  return "content";
+}
+
+function extractCheckParams(content: string): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+  const pathMatch = content.match(/(?:path|file)[:\s]+([^\n]+)/i);
+  if (pathMatch && pathMatch[1]) params.path = pathMatch[1].trim();
+  const patternMatch = content.match(/(?:pattern|regex)[:\s]+([^\n]+)/i);
+  if (patternMatch && patternMatch[1]) params.pattern = patternMatch[1].trim();
+  return params;
+}
+
+function extractCommand(content: string): string {
+  const lines = content.split("\n");
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed && !trimmed.startsWith("#") && !trimmed.startsWith("//") && !trimmed.startsWith("```")) {
+      const parts = trimmed.split(/\s+/);
+      return parts[0] || "";
+    }
+  }
+  return "";
+}
+
+function extractArgs(content: string): string[] {
+  const lines = content.split("\n");
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed && !trimmed.startsWith("#") && !trimmed.startsWith("//") && !trimmed.startsWith("```")) {
+      const parts = trimmed.split(/\s+/);
+      return parts.slice(1);
+    }
+  }
+  return [];
+}
+
+function extractCondition(content: string): string {
+  const match = content.match(/(?:if|when|unless)\s+([^\n]+)/i);
+  return match?.[1]?.trim() || content.trim();
+}
+
+function extractReferencePath(content: string): string {
+  const urlMatch = content.match(/(https?:\/\/[^\s\)]+)/);
+  if (urlMatch && urlMatch[1]) return urlMatch[1];
+  const pathMatch = content.match(/([\w\-\/\.]+\.(?:md|txt|json|yaml|yml))/);
+  return pathMatch?.[1] || "";
+}
+
+function extractReferenceSummary(content: string): string {
+  const lines = content.split("\n");
+  return (lines[0] || "").trim().slice(0, 200);
+}
+
+function cleanRuleText(content: string): string {
+  return content
+    .replace(/^#{1,6}\s*/, "")
+    .replace(/^[\s\-\*]\s*/, "")
+    .trim();
+}
+
+export function classifyNodes(nodes: ASTNodeInfo[], meta: SkillMeta): ClassifiedBlock[] {
+  // Filter out the frontmatter YAML node
+  const contentNodes = nodes.filter(n => {
+    const node = n.node as any;
+    return node.type !== "yaml";
+  });
+
+  const triggerBlocks = extractTriggerBlocks(nodes, meta);
+  const sectionBlocks = extractSectionBlocks(contentNodes, meta);
+  const codeBlocks = extractCodeBlocks(contentNodes);
+
+  // Combine and deduplicate by sourceRef
+  const allBlocks = [...triggerBlocks, ...sectionBlocks, ...codeBlocks];
+  const seen = new Set<string>();
+  const uniqueBlocks: ClassifiedBlock[] = [];
+  
+  for (const b of allBlocks) {
+    const key = `${b.block.sourceRef.startLine}-${b.block.sourceRef.endLine}-${b.block.type}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueBlocks.push(b);
+    }
+  }
+
+  // Sort by source position
+  uniqueBlocks.sort((a, b) => a.block.sourceRef.startLine - b.block.sourceRef.startLine);
+  
+  return uniqueBlocks;
+}

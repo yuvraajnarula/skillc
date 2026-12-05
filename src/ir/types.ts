@@ -1,0 +1,145 @@
+export type BlockType =
+  | "Trigger"
+  | "Rule"
+  | "Step"
+  | "Check"
+  | "Action"
+  | "Branch"
+  | "Reference"
+  | "Script"
+  | "Macro";
+
+export interface BaseBlock {
+  id: string;
+  type: BlockType;
+  sourceRef: { startLine: number; endLine: number; sourceHash: string };
+  confidence: number;
+}
+
+export interface TriggerBlock extends BaseBlock {
+  type: "Trigger";
+  phrases: string[];
+  globs: string[];
+  when?: string;
+  alwaysApply?: boolean;
+}
+
+export interface RuleBlock extends BaseBlock {
+  type: "Rule";
+  text: string;
+  priority: number;
+  category?: "style" | "architecture" | "security" | "performance" | "general";
+}
+
+export interface StepBlock extends BaseBlock {
+  type: "Step";
+  instruction: string;
+  order: number;
+  dependsOn?: string[];
+}
+
+export interface CheckBlock extends BaseBlock {
+  type: "Check";
+  kind: "file" | "json" | "yaml" | "regex" | "exit" | "content";
+  params: Record<string, unknown>;
+  onFail: "stop" | "warn" | "continue";
+  expectedExitCode?: number;
+}
+
+export interface ActionBlock extends BaseBlock {
+  type: "Action";
+  command: string;
+  args: string[];
+  shell?: boolean;
+  cwd?: string;
+  env?: Record<string, string>;
+}
+
+export interface BranchBlock extends BaseBlock {
+  type: "Branch";
+  condition: string;
+  thenBlocks: string[];
+  elseBlocks?: string[];
+}
+
+export interface ReferenceBlock extends BaseBlock {
+  type: "Reference";
+  path: string;
+  summary: string;
+  loadTrigger?: "manual" | "on-demand" | "auto";
+}
+
+export interface ScriptBlock extends BaseBlock {
+  type: "Script";
+  language: "javascript" | "python" | "shell";
+  entry: string;
+  inputs: string[];
+  outputs: string[];
+  description?: string;
+}
+
+export interface MacroBlock extends BaseBlock {
+  type: "Macro";
+  name: string;
+  ports: { inputs: string[]; outputs: string[] };
+  body: string[];
+}
+
+export type Block =
+  | TriggerBlock
+  | RuleBlock
+  | StepBlock
+  | CheckBlock
+  | ActionBlock
+  | BranchBlock
+  | ReferenceBlock
+  | ScriptBlock
+  | MacroBlock;
+
+export interface Edge {
+  from: string;
+  to: string;
+  type: "seq" | "dep" | "onFail" | "onSuccess";
+}
+
+export interface SkillMeta {
+  name: string;
+  description: string;
+  version?: string;
+  author?: string;
+  tags?: string[];
+  capabilities?: string[];
+  globs?: string[];
+  alwaysApply?: boolean;
+  [key: string]: unknown;
+}
+
+export interface Contracts {
+  inputs?: string[];
+  outputs?: string[];
+  exitCodes?: number[];
+}
+
+export interface SkillIR {
+  version: "0.1";
+  meta: SkillMeta;
+  blocks: Block[];
+  edges: Edge[];
+  contracts?: Contracts;
+  hash: string;
+}
+
+export interface Lockfile {
+  irHash: string;
+  sourceHash: string;
+  timestamp: number;
+  version: "0.1";
+}
+
+export function createBlockId(type: BlockType, index: number): string {
+  return `${type.toLowerCase()}-${index}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+export function isBlockOfType<T extends Block>(block: Block, type: BlockType): block is T {
+  return block.type === type;
+}
