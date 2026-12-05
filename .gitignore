@@ -1,0 +1,8 @@
+node_modules/
+dist/
+output/
+output2/
+*.lock
+view-script.js
+view-script.mjs
+test-replace.js
