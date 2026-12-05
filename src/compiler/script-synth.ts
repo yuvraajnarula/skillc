@@ -20,6 +20,7 @@ import { fileURLToPath } from "url";
 import { spawnSync } from "child_process";
 import yaml from "js-yaml";
 
+// Install js-yaml in the generated script's environment to enable YAML checks.
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const MAX_OUTPUT_TOKENS = {{maxOutputTokens}};
@@ -60,8 +61,12 @@ function runCheck(check) {
       case "yaml": {
         const path = check.params.path;
         const content = readFileSync(path, "utf-8");
-        yaml.load(content);
-        return { ok: true, message: \`Valid YAML: \${path}\` };
+        try {
+          yaml.load(content);
+          return { ok: true, message: \`Valid YAML: \${path}\` };
+        } catch (e) {
+          return { ok: false, message: \`Invalid YAML: \${path}: \${e.message}\` };
+        }
       }
       case "regex": {
         const path = check.params.path;
@@ -198,6 +203,7 @@ import yaml
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
+# Install PyYAML with python -m pip install PyYAML to enable YAML checks.
 MAX_OUTPUT_TOKENS = {{maxOutputTokens}}
 SPILL_DIR = "/tmp"
 

@@ -143,11 +143,12 @@ function extractTriggerBlocks(nodes: ASTNodeInfo[], meta: SkillMeta): Classified
 type SectionType = "rules" | "steps" | "checks" | "actions" | "references" | "unknown";
 
 function classifySectionHeading(headingText: string): SectionType {
-  if (headingText.includes("rule") || headingText.includes("guideline")) return "rules";
-  if (headingText.includes("step") || headingText.includes("procedure") || headingText.includes("process")) return "steps";
-  if (headingText.includes("check") || headingText.includes("verify")) return "checks";
-  if (headingText.includes("action") || headingText.includes("command")) return "actions";
-  if (headingText.includes("reference") || headingText.includes("see")) return "references";
+  const words = headingText.match(/[a-z0-9]+/g) ?? [];
+  if (words.some(word => ["rule", "rules", "guideline", "guidelines"].includes(word))) return "rules";
+  if (words.some(word => ["step", "steps", "procedure", "procedures", "process", "workflow"].includes(word))) return "steps";
+  if (words.some(word => ["check", "checks", "checklist", "checklists", "verify", "verification", "validation", "test", "tests"].includes(word))) return "checks";
+  if (words.some(word => ["action", "actions", "command", "commands"].includes(word))) return "actions";
+  if (words.some(word => ["reference", "references"].includes(word)) || words[0] === "see") return "references";
   return "unknown";
 }
 

@@ -68,4 +68,17 @@ description: example skill
       expect(step.instruction).toContain("- Run the test suite");
     }
   });
+
+  it("does not mistake words containing action substrings for Actions sections", () => {
+    const blocks = classify(`---
+name: example
+description: example skill
+---
+
+## Reactions
+- Record the reaction.
+`);
+
+    expect(blocks.filter(block => block.type === "Action")).toHaveLength(0);
+  });
 });
