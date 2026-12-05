@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { spawnSync } from "child_process";
-import type { Block, SkillIR } from "../../parse/types.js";
+import type { Block, SkillIR } from "../../../parse/types.js";
 import { generateScript } from "../script-synth.js";
 
 const temporaryDirectories: string[] = [];
