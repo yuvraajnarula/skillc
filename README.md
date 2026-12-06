@@ -39,6 +39,25 @@ Use recognizable headings such as `## Triggers`, `## Rules`, `## Steps`, `## Che
 
 Heading aliases are supported: e.g., `## When to use`, `## Trigger`, `## When` all map to Triggers; `## Guidelines`, `## Principles`, `## Constraints` map to Rules; `## Tasks`, `## Procedure`, `## Instructions` map to Steps; `## Validation`, `## Verify`, `## Assertions` map to Checks; `## Commands`, `## Run`, `## Execute` map to Actions; `## Links`, `## Resources`, `## See also` map to References.
 
+## Explicit section markers
+
+For stricter parsing, add explicit section markers as HTML comments:
+
+```markdown
+<!-- skillc:section=Triggers -->
+## Triggers
+phrase: "code review"
+```
+
+Enable strict mode to require these markers:
+
+```bash
+npx skillc compile SKILL.src.md --strict
+npx skillc lint SKILL.src.md --strict
+```
+
+In strict mode, sections without explicit markers produce lint errors.
+
 ## Test trigger rules
 
 `skillc test` checks configured trigger phrases against positive and negative prompts, and configured globs against relative file paths:
@@ -62,13 +81,105 @@ npx skillc compile SKILL.src.md --output ./skill-output --dry-run
 
 The generated script sets `DRY_RUN = true` and logs each check/action it would run instead of executing them. Use this to verify the workflow order and parameters before a real run.
 
+**Default behavior**: `--dry-run` is enabled by default (equivalent to `--dry-run=true`). Use `--execute` to actually run commands:
+
+```bash
+npx skillc compile SKILL.src.md --output ./skill-output --execute
+```
+
+## Evaluation harness
+
+Run end-to-end skill evaluations against real or simulated agent hosts:
+
+```bash
+# Local dry-run (default, no external dependencies)
+npx skillc eval SKILL.src.md --prompt "review my code" --host local --dry-run
+
+# Execute with local runner
+npx skillc eval SKILL.src.md --prompt "review my code" --host local --execute
+
+# Run against Docker sandbox (requires Docker)
+npx skillc eval SKILL.src.md --prompt "review my code" --host docker --image node:20-alpine
+
+# Run with Deno sandbox (requires Deno)
+npx skillc eval SKILL.src.md --prompt "review my code" --host deno
+
+# Evaluate multiple prompts from file
+npx skillc eval SKILL.src.md --prompts-file prompts.json --host local
+```
+
+Outputs a detailed evaluation report with trigger precision/recall/F1, task success rate, latency, token usage, and estimated cost. Supports LLM-as-judge for semantic trigger matching (requires OpenAI or Anthropic API key).
+
+## Policy system
+
+Manage command execution policies with allowlists/denylists and environment overrides:
+
+```bash
+# Create default policy
+npx skillc policy init -o policy.json
+
+# Check if command is allowed
+npx skillc policy check npm run lint -p policy.json
+npx skillc policy check rm -- -rf / -p policy.json
+
+# Merge skill actions into policy
+npx skillc policy merge SKILL.src.md -p policy.json -o merged-policy.json
+```
+
+Policies support:
+- **Allowlist/Denylist** with glob patterns for commands and args
+- **Severity levels**: info, warning, critical
+- **Requires approval** flag for high-risk actions
+- **Environment overrides** (dev, staging, prod, etc.)
+- **Default action** (allow or deny)
+
+Example policy:
+```json
+{
+  "version": "1.0",
+  "defaultAction": "deny",
+  "allowlist": [
+    { "command": "npm", "args": ["run", "lint"], "description": "Run linter" }
+  ],
+  "denylist": [
+    { "command": "rm", "args": ["-rf", "*"], "severity": "critical" }
+  ],
+  "environmentOverrides": {
+    "prod": {
+      "denylist": [
+        { "command": "npm", "args": ["publish"], "severity": "critical" }
+      ]
+    }
+  }
+}
+```
+
+## Sandbox runners
+
+Run skill evaluations in isolated environments:
+
+- **Docker**: Configurable image, memory/CPU limits, network isolation, read-only rootfs, allowed path mounts
+- **Deno**: Configurable Deno permissions (read, write, net, env, run, ffi, hrtime)
+
+```bash
+# Docker with custom limits
+npx skillc eval SKILL.src.md --prompt "test" --host docker \
+  --image node:20-alpine --memory 512m --cpus 0.5 --read-only-rootfs
+
+# Deno with permissions
+npx skillc eval SKILL.src.md --prompt "test" --host deno \
+  --allow-read --allow-write --allow-net
+```
+
 ## Commands
 
 - `skillc lint <source>` checks required metadata and reports structural warnings, including trigger quality and risky command detection.
 - `skillc test <source>` checks positive/negative prompt examples and file-glob examples.
+- `skillc eval <source>` runs end-to-end skill evaluations against agent hosts.
 - `skillc ir <source>` prints the parsed intermediate representation as JSON.
 - `skillc compile <source>` emits selected host formats and the SkillIR.
 - `skillc stats <source>` compares source and generated instruction token counts.
+- `skillc policy` manages command execution policies (init, check, merge).
 
 Run `skillc <command> --help` for command options.
 
@@ -104,5 +215,8 @@ Produces `eval-fixture.json` with the SkillIR, expected checks/actions/steps, tr
 - Generated action scripts execute commands from the source workflow. Review those commands before running the generated script.
 - YAML checks in generated scripts use a built-in simple parser (no external dependency). Complex YAML (anchors, aliases, complex mappings) may not parse correctly; for those cases install `js-yaml` (JS) or `PyYAML` (Python) and the generated script will use the library if available.
 - The micro-router Markdown output uses a token budget; very long reference content may be truncated with a spill file.
+- Policy evaluation is local and stateless; it does not integrate with agent hosts' native approval flows.
+- Docker sandbox requires Docker daemon; Deno sandbox requires Deno runtime installed.
+- LLM-as-judge evaluation requires API keys and incurs cost.
 
 For best results, keep one skill focused on a coherent workflow, include realistic positive and negative trigger examples, and revise it when real runs expose a miss or false trigger.
