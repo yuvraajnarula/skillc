@@ -149,3 +149,7 @@ export interface ClassifiedBlock {
   sourceNode: import("./ast.js").ASTNodeInfo;
   fallbackReason?: string;
 }
+
+export interface ParseOptions {
+  strict?: boolean;
+}

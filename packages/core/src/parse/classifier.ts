@@ -1,4 +1,4 @@
-import type { Block, BlockType, SkillMeta, TriggerBlock, RuleBlock, StepBlock, CheckBlock, ActionBlock, BranchBlock, ReferenceBlock, ClassifiedBlock } from "./types.js";
+import type { Block, BlockType, SkillMeta, TriggerBlock, RuleBlock, StepBlock, CheckBlock, ActionBlock, BranchBlock, ReferenceBlock, ClassifiedBlock, ParseOptions } from "./types.js";
 import type { ASTNodeInfo } from "./ast.js";
 import { createBlockId } from "./types.js";
 
@@ -8,6 +8,8 @@ const CHECK_KEYWORDS = ["check", "verify", "assert", "validate", "ensure", "conf
 const ACTION_KEYWORDS = ["run", "execute", "command", "script", "bash", "shell"];
 const BRANCH_KEYWORDS = ["if", "when", "unless", "on failure", "on success", "on error"];
 const REFERENCE_KEYWORDS = ["see", "reference", "refer to", "documentation", "docs/"];
+
+const EXPLICIT_SECTION_MARKER = /<!--\s*skillc:section\s*=\s*(Triggers?|Rules?|Steps?|Checks?|Actions?|References?)\s*-->/i;
 
 function computeSourceHash(content: string): string {
   let hash = 0;
@@ -158,7 +160,7 @@ function classifySectionHeading(headingText: string): SectionType {
   return "unknown";
 }
 
-function extractSectionBlocks(nodes: ASTNodeInfo[], meta: SkillMeta): ClassifiedBlock[] {
+function extractSectionBlocks(nodes: ASTNodeInfo[], meta: SkillMeta, strict: boolean = false): ClassifiedBlock[] {
   const blocks: ClassifiedBlock[] = [];
   let stepCounter = 0;
   let ruleCounter = 0;
@@ -176,8 +178,15 @@ function extractSectionBlocks(nodes: ASTNodeInfo[], meta: SkillMeta): Classified
     const level = node.depth;
     if (level > 2) continue;
     
-    // Determine section type
-    const sectionType = classifySectionHeading(headingText);
+    // Check for explicit section marker in previous nodes (HTML comments)
+    let sectionType = classifySectionHeading(headingText);
+    const explicitMarker = findExplicitSectionMarker(nodes, i);
+    if (explicitMarker) {
+      sectionType = explicitMarker;
+    } else if (strict) {
+      // In strict mode, require explicit marker
+      continue;
+    }
     
     // Collect list items until next heading
     const listItems: ASTNodeInfo[] = [];
@@ -218,6 +227,30 @@ function extractSectionBlocks(nodes: ASTNodeInfo[], meta: SkillMeta): Classified
   }
   
   return blocks;
+}
+
+function findExplicitSectionMarker(nodes: ASTNodeInfo[], headingIndex: number): SectionType | null {
+  // Look backwards from the heading for HTML comments with skillc:section marker
+  for (let i = headingIndex - 1; i >= 0; i--) {
+    const nodeInfo = nodes[i];
+    if (!nodeInfo) continue;
+    const node = nodeInfo.node as any;
+    if (node.type === "heading") break; // Stop at previous heading
+    if (node.type === "html") {
+      const htmlContent = node.value || "";
+      const match = htmlContent.match(EXPLICIT_SECTION_MARKER);
+      if (match) {
+        const marker = match[1].toLowerCase();
+        if (marker.includes("trigger")) return "checks"; // Triggers handled separately
+        if (marker.includes("rule")) return "rules";
+        if (marker.includes("step")) return "steps";
+        if (marker.includes("check")) return "checks";
+        if (marker.includes("action")) return "actions";
+        if (marker.includes("reference")) return "references";
+      }
+    }
+  }
+  return null;
 }
 
 function getTopLevelListItems(items: ASTNodeInfo[]): ASTNodeInfo[] {
@@ -647,7 +680,7 @@ function cleanRuleText(content: string): string {
     .trim();
 }
 
-export function classifyNodes(nodes: ASTNodeInfo[], meta: SkillMeta): ClassifiedBlock[] {
+export function classifyNodes(nodes: ASTNodeInfo[], meta: SkillMeta, options: ParseOptions = {}): ClassifiedBlock[] {
   // Filter out the frontmatter YAML node
   const contentNodes = nodes.filter(n => {
     const node = n.node as any;
@@ -655,7 +688,7 @@ export function classifyNodes(nodes: ASTNodeInfo[], meta: SkillMeta): Classified
   });
 
   const triggerBlocks = extractTriggerBlocks(nodes, meta);
-  const sectionBlocks = extractSectionBlocks(contentNodes, meta);
+  const sectionBlocks = extractSectionBlocks(contentNodes, meta, options.strict);
   const codeBlocks = extractCodeBlocks(contentNodes);
 
   // Combine and deduplicate by sourceRef

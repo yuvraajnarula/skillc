@@ -18,13 +18,14 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 import { spawnSync } from "child_process";
-{{yamlImport}}
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const MAX_OUTPUT_TOKENS = {{maxOutputTokens}};
 const SPILL_DIR = "/tmp";
 const DRY_RUN = {{dryRun}};
+
+{{yamlLoader}}
 
 function countTokens(text) {
   return Math.ceil(text.length / 4);
@@ -42,9 +43,9 @@ function truncateOutput(text, maxTokens) {
   return { output: truncated, spilled: true, spillPath };
 }
 
-// Simple YAML parser for basic key-value, arrays, and nested objects
+// Built-in simple YAML parser for basic key-value, arrays, and nested objects
 // Handles common YAML without requiring external dependencies
-function parseYAML(content) {
+function parseYAMLBuiltin(content) {
   const lines = content.split('\\n');
   let result = {};
   let currentPath = [];
@@ -98,7 +99,7 @@ function parseYAML(content) {
         throw new Error("Duplicate key: " + key);
       }
       keysAtIndent.add(key);
-      
+
       // Handle multi-line values
       if (!value || value === '|' || value === '>') {
         // Multi-line string - simplified handling
@@ -114,8 +115,8 @@ function parseYAML(content) {
 
 function parseYAMLValue(value, lines, startIndex, baseIndent) {
   // Try to parse as number
-  if (/^-?\d+$/.test(value)) return parseInt(value, 10);
-  if (/^-?\d*\.\d+$/.test(value)) return parseFloat(value);
+  if (/^-?\\d+$/.test(value)) return parseInt(value, 10);
+  if (/^-?\\d*\\.\\d+$/.test(value)) return parseFloat(value);
   if (value === 'true') return true;
   if (value === 'false') return false;
   if (value === 'null' || value === '~') return null;
@@ -129,6 +130,81 @@ function parseYAMLValue(value, lines, startIndex, baseIndent) {
 
 function getNested(obj, path) {
   return path.reduce((o, k) => (o && o[k] !== undefined) ? o[k] : undefined, obj);
+}
+
+// Main YAML parse function - uses external library if available, falls back to built-in
+function parseYAML(content) {
+  if (externalYaml && typeof externalYaml.load === "function") {
+    return externalYaml.load(content);
+  }
+  return parseYAMLBuiltin(content);
+}
+
+// Schema validation for YAML
+function validateYAMLSchema(data, schema) {
+  if (!schema) return { valid: true };
+  
+  const errors = [];
+  
+  function validateValue(value, schemaPath, path = "") {
+    if (schemaPath.type === "object") {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        errors.push(\`\${path}: expected object\`);
+        return;
+      }
+      if (schemaPath.required) {
+        for (const req of schemaPath.required) {
+          if (!(req in value)) {
+            errors.push(\`\${path}.\${req}: required property missing\`);
+          }
+        }
+      }
+      if (schemaPath.properties) {
+        for (const [key, propSchema] of Object.entries(schemaPath.properties)) {
+          if (key in value) {
+            validateValue(value[key], propSchema, \`\${path}.\${key}\`);
+          }
+        }
+      }
+      if (schemaPath.additionalProperties === false && schemaPath.properties) {
+        for (const key of Object.keys(value)) {
+          if (!(key in schemaPath.properties)) {
+            errors.push(\`\${path}.\${key}: unexpected property\`);
+          }
+        }
+      }
+    } else if (schemaPath.type === "array") {
+      if (!Array.isArray(value)) {
+        errors.push(\`\${path}: expected array\`);
+        return;
+      }
+      if (schemaPath.items) {
+        for (let i = 0; i < value.length; i++) {
+          validateValue(value[i], schemaPath.items, \`\${path}[\${i}]\`);
+        }
+      }
+    } else if (schemaPath.type === "string") {
+      if (typeof value !== "string") {
+        errors.push(\`\${path}: expected string\`);
+      } else if (schemaPath.pattern) {
+        const regex = new RegExp(schemaPath.pattern);
+        if (!regex.test(value)) {
+          errors.push(\`\${path}: string does not match pattern \${schemaPath.pattern}\`);
+        }
+      }
+    } else if (schemaPath.type === "number" || schemaPath.type === "integer") {
+      if (typeof value !== "number") {
+        errors.push(\`\${path}: expected number\`);
+      }
+    } else if (schemaPath.type === "boolean") {
+      if (typeof value !== "boolean") {
+        errors.push(\`\${path}: expected boolean\`);
+      }
+    }
+  }
+  
+  validateValue(data, schema);
+  return { valid: errors.length === 0, errors };
 }
 
 function runCheck(check) {
@@ -154,8 +230,17 @@ function runCheck(check) {
         const path = check.params.path;
         const content = readFileSync(path, "utf-8");
         try {
-          parseYAML(content);
-          return { ok: true, message: \`Valid YAML: \${path}\` };
+          const data = parseYAML(content);
+          
+          // Schema validation if provided
+          if (check.params.schema) {
+            const validation = validateYAMLSchema(data, check.params.schema);
+            if (!validation.valid) {
+              return { ok: false, message: \`YAML schema validation failed: \${validation.errors.join(", ")}\` };
+            }
+          }
+          
+          return { ok: true, message: \`Valid YAML: \${path}\`, data };
         } catch (e) {
           return { ok: false, message: \`Invalid YAML: \${path}: \${e.message}\` };
         }
@@ -528,7 +613,7 @@ export function extractScriptBlocks(ir: SkillIR): { checks: CheckBlock[]; action
   return { checks, actions, steps };
 }
 
-export function generateScript(ir: SkillIR, language: "javascript" | "python", maxOutputTokens: number = 4000, dryRun: boolean = false): string {
+export function generateScript(ir: SkillIR, language: "javascript" | "python", maxOutputTokens: number = 4000, dryRun: boolean = false, useExternalYaml: boolean = false): string {
   const { checks, actions, steps } = extractScriptBlocks(ir);
   const template = language === "javascript" ? JS_TEMPLATE : PY_TEMPLATE;
 
@@ -554,6 +639,19 @@ export function generateScript(ir: SkillIR, language: "javascript" | "python", m
     order: s.order,
   })), null, 2);
 
+  const yamlLoader = useExternalYaml && language === "javascript"
+    ? `// Try to load external YAML library
+let externalYaml: any = null;
+try {
+  // Dynamic import for ES modules
+  const mod = await import("js-yaml");
+  externalYaml = mod.default || mod;
+} catch {
+  // Not available, use built-in
+}`
+    : `// External YAML library not requested, using built-in parser
+let externalYaml = null;`;
+
   return template.runnerTemplate
     .replaceAll("{{skillName}}", ir.meta.name)
     .replaceAll("{{timestamp}}", new Date().toISOString())
@@ -562,5 +660,5 @@ export function generateScript(ir: SkillIR, language: "javascript" | "python", m
     .replaceAll("{{checksJson}}", checksJson)
     .replaceAll("{{actionsJson}}", actionsJson)
     .replaceAll("{{stepsJson}}", stepsJson)
-    .replaceAll("{{yamlImport}}", "");
+    .replaceAll("{{yamlLoader}}", yamlLoader);
 }
