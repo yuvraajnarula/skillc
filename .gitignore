@@ -25,3 +25,7 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.log*
+
+# Test directories
+test-token-budget/
+test-token-budget2/
