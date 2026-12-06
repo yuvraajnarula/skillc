@@ -63,7 +63,7 @@ jobs:
         run: npx skillc compat ./skill-output --json
 
       - name: Upload compat report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: compat-report
           path: skill-output/
@@ -165,7 +165,7 @@ jobs:
         run: npm run bench --workspace=@skillc/core
 
       - name: Upload benchmark results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-results
           path: packages/core/bench/results.json
