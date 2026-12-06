@@ -55,7 +55,9 @@ jobs:
         run: npm run build
 
       - name: Compile test skill
-        run: npx skillc compile SKILL.src.md --force --output ./skill-output --eval-fixture
+        run: |
+          mkdir -p ./skill-output
+          npx skillc compile SKILL.src.md --force --output ./skill-output --eval-fixture
 
       - name: Run compat CI
         run: npx skillc compat ./skill-output --json
@@ -105,11 +107,14 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Create default policy
+        run: npx skillc policy init -o skillc-policy.json
+
       - name: Test policy allow
-        run: npx skillc policy check npm run lint
+        run: npx skillc policy check npm run lint -p skillc-policy.json
 
       - name: Test policy deny
-        run: npx skillc policy check rm -- -rf / || true
+        run: npx skillc policy check rm -- -rf / -p skillc-policy.json || true
 
       - name: Test policy merge
         run: npx skillc policy merge SKILL.src.md -p skillc-policy.json -o merged-policy.json
