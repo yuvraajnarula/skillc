@@ -1,8 +1,27 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
-output/
-output2/
-*.lock
-view-script.js
-view-script.mjs
-test-replace.js
+
+# Test outputs
+skill-output/
+output-*/
+eval-cases.json
+
+# Policy files
+skillc-policy.json
+test-policy*.json
+merged-policy.json
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
