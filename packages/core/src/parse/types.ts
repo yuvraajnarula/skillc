@@ -155,3 +155,37 @@ export interface ClassifiedBlock {
 export interface ParseOptions {
   strict?: boolean;
 }
+
+import type { GateManifest } from "../emit/policy/index.js";
+import type { TokenStats } from "../stats/index.js";
+import type { TokenBudgetConfig } from "../emit/skill/prose-minifier.js";
+
+export interface CompileResult {
+  ir: SkillIR;
+  skillMarkdown: string;
+  script: string;
+  gateManifest: GateManifest;
+  tokenStats: TokenStats;
+}
+
+export interface CompileOptions {
+  scriptLanguage?: "javascript" | "python" | "auto";
+  maxOutputTokens?: number;
+  tokenBudget?: TokenBudgetConfig;
+  target?: "claude" | "cursor" | "markdown";
+}
+
+export interface EvalFixture {
+  skillName: string;
+  irHash: string;
+  triggers: Array<{
+    phrases: string[];
+    globs: string[];
+    negativePhrases?: string[];
+  }>;
+  testCases: {
+    positive: Array<{ prompt: string; expectedActive: true }>;
+    negative: Array<{ prompt: string; expectedActive: false }>;
+    files: Array<{ path: string; expectedMatch: boolean }>;
+  };
+}

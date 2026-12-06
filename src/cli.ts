@@ -31,6 +31,7 @@ import {
   type Block,
   type ClassifiedBlock,
   type ParseOptions,
+  type TokenBudgetConfig,
 } from "@skillc/core";
 import { runEvalHarness, generateEvalReport, type EvalCase, type HostType, type HostRunnerOptions } from "@skillc/eval";
 import { evaluateCommand, createDefaultPolicy, loadPolicyFromFile, mergePolicyWithSkillIR, type CommandPolicy } from "@skillc/gateway-hook";
@@ -52,6 +53,10 @@ program
   .option("--targets <targets...>", "Target formats: claude, cursor, markdown", ["claude", "cursor", "markdown"])
   .option("--script-language <lang>", "Script language: javascript, python, auto", "auto")
   .option("--max-output-tokens <n>", "Max output tokens for generated scripts", "4000")
+  .option("--token-budget-claude <n>", "Token budget for Claude target", "150")
+  .option("--token-budget-cursor <n>", "Token budget for Cursor target", "200")
+  .option("--token-budget-markdown <n>", "Token budget for Markdown target", "5000")
+  .option("--token-budget-default <n>", "Default token budget for all targets")
   .option("--force", "Force recompile even if source unchanged", false)
   .option("--dry-run", "Generate scripts with dry-run mode (default)", true)
   .option("--execute", "Actually execute commands in generated scripts (not dry-run)")
@@ -87,12 +92,19 @@ program
     writeIR(ir, join(outputDir, "skill.ir.json"));
 
     const dryRun = !options.execute;
+    const tokenBudget: TokenBudgetConfig = {
+      claude: parseInt(options.tokenBudgetClaude, 10),
+      cursor: parseInt(options.tokenBudgetCursor, 10),
+      markdown: parseInt(options.tokenBudgetMarkdown, 10),
+      default: options.tokenBudgetDefault ? parseInt(options.tokenBudgetDefault, 10) : undefined,
+    };
     const emitOptions = {
       outputDir,
       targets: options.targets as ("claude" | "cursor" | "markdown")[],
       maxOutputTokens: parseInt(options.maxOutputTokens, 10),
       scriptLanguage: options.scriptLanguage as "javascript" | "python" | "auto",
       dryRun,
+      tokenBudget,
     };
     await emitAll(ir, emitOptions);
 
@@ -358,6 +370,7 @@ program
   .description("Show token statistics")
   .argument("<source>", "Path to SKILL.src.md")
   .option("--strict", "Require explicit section markers (<!-- skillc:section=... -->)", false)
+  .option("--token-budget <n>", "Token budget for optimized output", "5000")
   .action((source, options) => {
     const sourcePath = resolve(source);
     const sourceContent = readFileSync(sourcePath, "utf-8");
@@ -376,14 +389,15 @@ program
       hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
     };
 
+    const tokenBudget = parseInt(options.tokenBudget, 10);
     const { originalTokens, optimizedTokens, savings, savingsPercent } = analyzeTokens(
       sourceContent,
-      generateSkillMarkdown(ir, { maxTokens: 5000 })
+      generateSkillMarkdown(ir, { maxTokens: tokenBudget })
     );
 
     console.log("Token Analysis");
     console.log(`  Original: ${originalTokens} tokens`);
-    console.log(`  Optimized: ${optimizedTokens} tokens`);
+    console.log(`  Optimized: ${optimizedTokens} tokens (budget: ${tokenBudget})`);
     console.log(`  Savings: ${savings} tokens (${savingsPercent.toFixed(1)}%)`);
     console.log();
     console.log(`Blocks: ${ir.blocks.length}`);

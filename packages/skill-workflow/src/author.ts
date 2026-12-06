@@ -1,4 +1,4 @@
-import type { SkillMeta } from "@skillc/core";
+import type { SkillMeta, TokenBudgetConfig } from "@skillc/core";
 import { parseSkillSource, extractNodesWithLocation, classifyNodes, extractBlocks } from "@skillc/core";
 import { buildGraph, compressGraph, computeIRHash, computeSourceHash } from "@skillc/core";
 import { lintSkill, compileSkill, type CompileResult } from "@skillc/core";
@@ -107,7 +107,7 @@ export async function validateSkillSource(source: string): Promise<{ valid: bool
   return { valid: errors.length === 0, errors, warnings };
 }
 
-export async function compileSkillSource(source: string, options?: { scriptLanguage?: "javascript" | "python" | "auto"; maxOutputTokens?: number }): Promise<CompileResult> {
+export async function compileSkillSource(source: string, options?: { scriptLanguage?: "javascript" | "python" | "auto"; maxOutputTokens?: number; tokenBudget?: TokenBudgetConfig; target?: "claude" | "cursor" | "markdown" }): Promise<CompileResult> {
   return compileSkill(source, options);
 }
 

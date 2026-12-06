@@ -7,6 +7,21 @@ export interface MinifyOptions {
   includeRules?: boolean;
   includeSteps?: boolean;
   includeReferences?: boolean;
+  onTokenCount?: (count: number) => void;
+  priorityThreshold?: number;
+}
+
+export interface TokenBudgetConfig {
+  claude?: number;
+  cursor?: number;
+  markdown?: number;
+  default?: number;
+}
+
+export interface SectionPriority {
+  type: "Trigger" | "Rule" | "Step" | "Check" | "Action" | "Reference" | "Script" | "Macro";
+  priority: number;
+  include: boolean;
 }
 
 export function minifyProse(ir: SkillIR, options: MinifyOptions = {}): string {
@@ -16,6 +31,8 @@ export function minifyProse(ir: SkillIR, options: MinifyOptions = {}): string {
     includeRules = true,
     includeSteps = true,
     includeReferences = true,
+    onTokenCount,
+    priorityThreshold = 0,
   } = options;
 
   const parts: string[] = [];
@@ -26,61 +43,204 @@ export function minifyProse(ir: SkillIR, options: MinifyOptions = {}): string {
   const steps = ir.blocks.filter(b => b.type === "Step") as StepBlock[];
   const references = ir.blocks.filter(b => b.type === "Reference") as ReferenceBlock[];
 
-  if (includeTriggers && triggers.length > 0) {
-    const triggerSection = renderTriggers(triggers);
-    const triggerTokens = estimateTokens(triggerSection);
-    if (tokenCount + triggerTokens <= maxTokens) {
-      parts.push(triggerSection);
-      tokenCount += triggerTokens;
-    }
-  }
+  const sectionConfigs: SectionPriority[] = [
+    { type: "Trigger", priority: 10, include: includeTriggers },
+    { type: "Rule", priority: 8, include: includeRules },
+    { type: "Step", priority: 6, include: includeSteps },
+    { type: "Reference", priority: 2, include: includeReferences },
+  ];
 
-  if (includeRules && rules.length > 0) {
-    const sortedRules = [...rules].sort((a, b) => a.priority - b.priority);
-    for (const rule of sortedRules) {
-      const ruleText = `- ${rule.text}`;
-      const ruleTokens = estimateTokens(ruleText);
-      if (tokenCount + ruleTokens <= maxTokens) {
-        parts.push(ruleText);
-        tokenCount += ruleTokens;
-      } else {
-        parts.push(`- ... (${rules.length - parts.length + 1} more rules)`);
+  const activeSections = sectionConfigs.filter(s => s.include && s.priority >= priorityThreshold);
+
+  for (const section of activeSections) {
+    if (tokenCount >= maxTokens) break;
+
+    switch (section.type) {
+      case "Trigger": {
+        if (triggers.length === 0) break;
+        const triggerSection = renderTriggers(triggers);
+        const triggerTokens = estimateTokens(triggerSection);
+        if (tokenCount + triggerTokens <= maxTokens) {
+          parts.push(triggerSection);
+          tokenCount += triggerTokens;
+          onTokenCount?.(tokenCount);
+        }
         break;
       }
-    }
-  }
-
-  if (includeSteps && steps.length > 0) {
-    const sortedSteps = [...steps].sort((a, b) => a.order - b.order);
-    parts.push("");
-    parts.push("## Procedure");
-    for (const step of sortedSteps) {
-      const stepText = `${step.order + 1}. ${step.instruction}`;
-      const stepTokens = estimateTokens(stepText);
-      if (tokenCount + stepTokens <= maxTokens) {
-        parts.push(stepText);
-        tokenCount += stepTokens;
-      } else {
-        parts.push(`... (${steps.length - sortedSteps.indexOf(step)} more steps)`);
+      case "Rule": {
+        if (rules.length === 0) break;
+        const sortedRules = [...rules].sort((a, b) => a.priority - b.priority);
+        for (const rule of sortedRules) {
+          if (tokenCount >= maxTokens) break;
+          const ruleText = `- ${rule.text}`;
+          const ruleTokens = estimateTokens(ruleText);
+          if (tokenCount + ruleTokens <= maxTokens) {
+            parts.push(ruleText);
+            tokenCount += ruleTokens;
+            onTokenCount?.(tokenCount);
+          } else {
+            parts.push(`- ... (${rules.length - sortedRules.indexOf(rule)} more rules)`);
+            tokenCount = maxTokens;
+            onTokenCount?.(tokenCount);
+            break;
+          }
+        }
         break;
       }
-    }
-  }
-
-  if (includeReferences && references.length > 0) {
-    parts.push("");
-    parts.push("## References");
-    for (const ref of references) {
-      const refText = `- [${ref.summary.slice(0, 50)}](${ref.path})`;
-      const refTokens = estimateTokens(refText);
-      if (tokenCount + refTokens <= maxTokens) {
-        parts.push(refText);
-        tokenCount += refTokens;
+      case "Step": {
+        if (steps.length === 0) break;
+        const sortedSteps = [...steps].sort((a, b) => a.order - b.order);
+        parts.push("");
+        parts.push("## Procedure");
+        tokenCount += estimateTokens("\n## Procedure\n");
+        onTokenCount?.(tokenCount);
+        for (const step of sortedSteps) {
+          if (tokenCount >= maxTokens) break;
+          const stepText = `${step.order + 1}. ${step.instruction}`;
+          const stepTokens = estimateTokens(stepText);
+          if (tokenCount + stepTokens <= maxTokens) {
+            parts.push(stepText);
+            tokenCount += stepTokens;
+            onTokenCount?.(tokenCount);
+          } else {
+            parts.push(`... (${steps.length - sortedSteps.indexOf(step)} more steps)`);
+            tokenCount = maxTokens;
+            onTokenCount?.(tokenCount);
+            break;
+          }
+        }
+        break;
+      }
+      case "Reference": {
+        if (references.length === 0) break;
+        parts.push("");
+        parts.push("## References");
+        tokenCount += estimateTokens("\n## References\n");
+        onTokenCount?.(tokenCount);
+        for (const ref of references) {
+          if (tokenCount >= maxTokens) break;
+          const refText = `- [${ref.summary.slice(0, 50)}](${ref.path})`;
+          const refTokens = estimateTokens(refText);
+          if (tokenCount + refTokens <= maxTokens) {
+            parts.push(refText);
+            tokenCount += refTokens;
+            onTokenCount?.(tokenCount);
+          }
+        }
+        break;
       }
     }
   }
 
   return parts.join("\n");
+}
+
+export async function* minifyProseStream(ir: SkillIR, options: MinifyOptions = {}): AsyncGenerator<string, void, unknown> {
+  const {
+    maxTokens = 150,
+    includeTriggers = true,
+    includeRules = true,
+    includeSteps = true,
+    includeReferences = true,
+    onTokenCount,
+    priorityThreshold = 0,
+  } = options;
+
+  let tokenCount = 0;
+
+  const triggers = ir.blocks.filter(b => b.type === "Trigger") as TriggerBlock[];
+  const rules = ir.blocks.filter(b => b.type === "Rule") as RuleBlock[];
+  const steps = ir.blocks.filter(b => b.type === "Step") as StepBlock[];
+  const references = ir.blocks.filter(b => b.type === "Reference") as ReferenceBlock[];
+
+  const sectionConfigs: SectionPriority[] = [
+    { type: "Trigger", priority: 10, include: includeTriggers },
+    { type: "Rule", priority: 8, include: includeRules },
+    { type: "Step", priority: 6, include: includeSteps },
+    { type: "Reference", priority: 2, include: includeReferences },
+  ];
+
+  const activeSections = sectionConfigs.filter(s => s.include && s.priority >= priorityThreshold);
+
+  for (const section of activeSections) {
+    if (tokenCount >= maxTokens) break;
+
+    switch (section.type) {
+      case "Trigger": {
+        if (triggers.length === 0) break;
+        const triggerSection = renderTriggers(triggers);
+        const triggerTokens = estimateTokens(triggerSection);
+        if (tokenCount + triggerTokens <= maxTokens) {
+          yield triggerSection;
+          tokenCount += triggerTokens;
+          onTokenCount?.(tokenCount);
+        }
+        break;
+      }
+      case "Rule": {
+        if (rules.length === 0) break;
+        const sortedRules = [...rules].sort((a, b) => a.priority - b.priority);
+        for (const rule of sortedRules) {
+          if (tokenCount >= maxTokens) break;
+          const ruleText = `- ${rule.text}`;
+          const ruleTokens = estimateTokens(ruleText);
+          if (tokenCount + ruleTokens <= maxTokens) {
+            yield ruleText;
+            tokenCount += ruleTokens;
+            onTokenCount?.(tokenCount);
+          } else {
+            yield `- ... (${rules.length - sortedRules.indexOf(rule)} more rules)`;
+            tokenCount = maxTokens;
+            onTokenCount?.(tokenCount);
+            break;
+          }
+        }
+        break;
+      }
+      case "Step": {
+        if (steps.length === 0) break;
+        yield "";
+        yield "## Procedure";
+        tokenCount += estimateTokens("\n## Procedure\n");
+        onTokenCount?.(tokenCount);
+        const sortedSteps = [...steps].sort((a, b) => a.order - b.order);
+        for (const step of sortedSteps) {
+          if (tokenCount >= maxTokens) break;
+          const stepText = `${step.order + 1}. ${step.instruction}`;
+          const stepTokens = estimateTokens(stepText);
+          if (tokenCount + stepTokens <= maxTokens) {
+            yield stepText;
+            tokenCount += stepTokens;
+            onTokenCount?.(tokenCount);
+          } else {
+            yield `... (${steps.length - sortedSteps.indexOf(step)} more steps)`;
+            tokenCount = maxTokens;
+            onTokenCount?.(tokenCount);
+            break;
+          }
+        }
+        break;
+      }
+      case "Reference": {
+        if (references.length === 0) break;
+        yield "";
+        yield "## References";
+        tokenCount += estimateTokens("\n## References\n");
+        onTokenCount?.(tokenCount);
+        for (const ref of references) {
+          if (tokenCount >= maxTokens) break;
+          const refText = `- [${ref.summary.slice(0, 50)}](${ref.path})`;
+          const refTokens = estimateTokens(refText);
+          if (tokenCount + refTokens <= maxTokens) {
+            yield refText;
+            tokenCount += refTokens;
+            onTokenCount?.(tokenCount);
+          }
+        }
+        break;
+      }
+    }
+  }
 }
 
 function renderTriggers(triggers: TriggerBlock[]): string {

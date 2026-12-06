@@ -1,10 +1,87 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { validateArtifacts, generateReport } from "../validate.js";
+import { mkdirSync, writeFileSync, rmSync, existsSync } from "fs";
+import { join } from "path";
 
 describe("Compat CI", () => {
+  const testOutputDir = join(process.cwd(), "test-compat-output");
+  
+  beforeAll(() => {
+    // Create test fixture structure
+    if (existsSync(testOutputDir)) {
+      rmSync(testOutputDir, { recursive: true });
+    }
+    
+    // Create .cursor/rules directory
+    const cursorRulesDir = join(testOutputDir, ".cursor", "rules");
+    mkdirSync(cursorRulesDir, { recursive: true });
+    
+    // Create a valid .mdc rule file
+    const cursorRuleContent = `---
+globs: ["**/*.ts", "**/*.js"]
+alwaysApply: false
+---
+
+# Test Rule
+
+This is a test rule for validation.`;
+    writeFileSync(join(cursorRulesDir, "test-rule.mdc"), cursorRuleContent);
+    
+    // Create skills directory
+    const skillsDir = join(testOutputDir, "skills", "test-skill");
+    const scriptsDir = join(skillsDir, "scripts");
+    const refsDir = join(skillsDir, "references");
+    mkdirSync(skillsDir, { recursive: true });
+    mkdirSync(scriptsDir, { recursive: true });
+    mkdirSync(refsDir, { recursive: true });
+    
+    // Create a valid skill markdown file
+    const skillMarkdown = `---
+name: "test-skill"
+description: "Test skill for validation"
+version: "1.0.0"
+globs:
+  - "**/*.ts"
+alwaysApply: false
+---
+
+**Triggers:** test trigger
+**Globs:** **/*.ts
+
+- Rule 1: Test rule
+
+## Procedure
+1. Step 1: Do something
+
+## References
+- [Reference 1](reference-1.md)`;
+    writeFileSync(join(skillsDir, "SKILL.md"), skillMarkdown);
+    
+    // Create a script file
+    const scriptContent = `#!/usr/bin/env node
+const DRY_RUN = true;
+
+async function main() {
+  console.log("Running test skill");
+}
+
+main().catch(console.error);`;
+    writeFileSync(join(scriptsDir, "run.mjs"), scriptContent);
+    
+    // Create a reference file
+    writeFileSync(join(refsDir, "reference-1.md"), "# Reference 1\n\nThis is a reference file.");
+  });
+  
+  afterAll(() => {
+    // Clean up test fixtures
+    if (existsSync(testOutputDir)) {
+      rmSync(testOutputDir, { recursive: true });
+    }
+  });
+
   it("should validate skill output directory", () => {
     const result = validateArtifacts({
-      outputDir: "E:/skillc/skill-output",
+      outputDir: testOutputDir,
       targets: ["cursor", "markdown", "script"],
     });
     
@@ -32,7 +109,7 @@ describe("Compat CI", () => {
   
   it("should generate readable report", () => {
     const result = validateArtifacts({
-      outputDir: "E:/skillc/skill-output",
+      outputDir: testOutputDir,
       targets: ["cursor", "markdown", "script"],
     });
     

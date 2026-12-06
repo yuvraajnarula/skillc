@@ -1,5 +1,5 @@
 import type { SkillIR } from "../../parse/types.js";
-import { generateSkillMarkdown } from "./prose-minifier.js";
+import { generateSkillMarkdown, minifyProseStream, type MinifyOptions, type TokenBudgetConfig } from "./prose-minifier.js";
 import { generateScript } from "./script-synth.js";
 import { join } from "path";
 import { mkdir, writeFile, chmod } from "fs/promises";
@@ -11,6 +11,12 @@ export interface EmitOptions {
   maxOutputTokens?: number;
   scriptLanguage?: "javascript" | "python" | "auto";
   dryRun?: boolean;
+  tokenBudget?: TokenBudgetConfig;
+}
+
+function getTokenBudget(options: EmitOptions, target: "claude" | "cursor" | "markdown"): number {
+  return options.tokenBudget?.[target] ?? options.tokenBudget?.default ?? 
+    (target === "claude" ? 150 : target === "cursor" ? 200 : 5000);
 }
 
 export async function emitClaude(ir: SkillIR, options: EmitOptions): Promise<void> {
@@ -20,7 +26,8 @@ export async function emitClaude(ir: SkillIR, options: EmitOptions): Promise<voi
   await ensureDir(skillDir);
   await ensureDir(scriptsDir);
 
-  const skillMd = generateSkillMarkdown(ir, { maxTokens: 150 });
+  const maxTokens = getTokenBudget(options, "claude");
+  const skillMd = generateSkillMarkdown(ir, { maxTokens });
   await writeFile(join(skillDir, "SKILL.md"), skillMd);
 
   const language = options.scriptLanguage === "auto" ? detectLanguage(options.outputDir) : options.scriptLanguage || "javascript";
@@ -34,7 +41,8 @@ export async function emitCursor(ir: SkillIR, options: EmitOptions): Promise<voi
   const cursorDir = join(options.outputDir, ".cursor", "rules");
   await ensureDir(cursorDir);
 
-  const skillMd = generateSkillMarkdown(ir, { maxTokens: 200 });
+  const maxTokens = getTokenBudget(options, "cursor");
+  const skillMd = generateSkillMarkdown(ir, { maxTokens });
   const cursorContent = `---\nglobs: ${JSON.stringify(ir.meta.globs || [])}\nalwaysApply: ${ir.meta.alwaysApply || false}\n---\n\n${skillMd}`;
   await writeFile(join(cursorDir, `${ir.meta.name}.mdc`), cursorContent);
 }
@@ -48,7 +56,8 @@ export async function emitMarkdown(ir: SkillIR, options: EmitOptions): Promise<v
   await ensureDir(scriptsDir);
   await ensureDir(refsDir);
 
-  const skillMd = generateSkillMarkdown(ir, { maxTokens: 5000 });
+  const maxTokens = getTokenBudget(options, "markdown");
+  const skillMd = generateSkillMarkdown(ir, { maxTokens });
   await writeFile(join(skillDir, "SKILL.md"), skillMd);
 
   const language = options.scriptLanguage === "auto" ? detectLanguage(options.outputDir) : options.scriptLanguage || "javascript";

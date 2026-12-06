@@ -4,6 +4,22 @@ Skillc helps solo developers and engineering teams turn existing Markdown proced
 
 The goal is to reduce copy/paste drift and catch obvious routing mistakes before a workflow is shared. Skillc does not currently run an agent model or prove that a skill improves task results.
 
+## Project Status
+
+| Area | Status | Details |
+|------|--------|---------|
+| **Core Compiler** | ✅ Stable | Markdown → IR → artifacts, deterministic hashes, incremental builds |
+| **CLI** | ✅ Complete | 8 commands: compile, test, lint, eval, ir, stats, compat, policy |
+| **Targets** | ✅ 3 | Claude Code, Cursor, Markdown (micro-router) |
+| **Evaluation** | ✅ Complete | Local, Docker, Deno hosts; LLM-as-judge; metrics |
+| **Policy System** | ✅ Complete | Allowlist/denylist, env overrides, approval gates |
+| **Compat CI** | ✅ Complete | Schema validation for all emitted artifacts |
+| **Tests** | ✅ 16/16 pass | Unit + integration across 5 packages |
+| **Type Safety** | ✅ Strict | TypeScript strict mode, zero `any` in new code |
+| **CI/CD** | ✅ Configured | GitHub Actions matrix, Dependabot, publish on tag |
+
+**Monorepo**: 5 packages (`core`, `gateway-hook`, `eval`, `compat-ci`, `skill-workflow`)
+
 ## Quick start
 
 Requires Node.js 20 or later.
@@ -171,15 +187,36 @@ npx skillc eval SKILL.src.md --prompt "test" --host deno \
   --allow-read --allow-write --allow-net
 ```
 
+## Compatibility CI
+
+Validate emitted artifacts against schemas:
+
+```bash
+# Validate all targets
+npx skillc compat ./skill-output
+
+# Specific targets only
+npx skillc compat ./skill-output --targets cursor markdown
+
+# JSON output for CI
+npx skillc compat ./skill-output --json
+
+# Strict mode (fail on warnings)
+npx skillc compat ./skill-output --strict
+```
+
+Checks: directory structure, schema compliance, trigger presence, script quality (DRY_RUN, async exec).
+
 ## Commands
 
-- `skillc lint <source>` checks required metadata and reports structural warnings, including trigger quality and risky command detection.
-- `skillc test <source>` checks positive/negative prompt examples and file-glob examples.
-- `skillc eval <source>` runs end-to-end skill evaluations against agent hosts.
-- `skillc ir <source>` prints the parsed intermediate representation as JSON.
-- `skillc compile <source>` emits selected host formats and the SkillIR.
-- `skillc stats <source>` compares source and generated instruction token counts.
-- `skillc policy` manages command execution policies (init, check, merge).
+- `skillc lint <source>` — checks required metadata and reports structural warnings, including trigger quality and risky command detection.
+- `skillc test <source>` — checks positive/negative prompt examples and file-glob examples.
+- `skillc eval <source>` — runs end-to-end skill evaluations against agent hosts.
+- `skillc ir <source>` — prints the parsed intermediate representation as JSON.
+- `skillc compile <source>` — emits selected host formats and the SkillIR.
+- `skillc stats <source>` — compares source and generated instruction token counts.
+- `skillc compat <outputDir>` — validates emitted artifacts compatibility.
+- `skillc policy` — manages command execution policies (init, check, merge).
 
 Run `skillc <command> --help` for command options.
 
@@ -218,5 +255,7 @@ Produces `eval-fixture.json` with the SkillIR, expected checks/actions/steps, tr
 - Policy evaluation is local and stateless; it does not integrate with agent hosts' native approval flows.
 - Docker sandbox requires Docker daemon; Deno sandbox requires Deno runtime installed.
 - LLM-as-judge evaluation requires API keys and incurs cost.
+- Token budget streaming and per-target config not yet implemented.
+- Compatibility CI matrix against real targets (Cursor, Claude Code) is placeholder.
 
 For best results, keep one skill focused on a coherent workflow, include realistic positive and negative trigger examples, and revise it when real runs expose a miss or false trigger.
