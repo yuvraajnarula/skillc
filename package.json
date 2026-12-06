@@ -10,6 +10,7 @@
     "build": "npm run build --workspaces && tsc src/cli.ts --outDir dist --target ES2022 --module NodeNext --moduleResolution NodeNext --esModuleInterop --strict --skipLibCheck --resolveJsonModule",
     "dev": "tsx watch packages/core/src/index.ts",
     "test": "npm run test --workspaces",
+    "test:integration": "npm run build && vitest run -c vitest.integration.config.ts",
     "lint": "eslint packages/core/src packages/gateway-hook/src packages/eval/src packages/compat-ci/src packages/skill-workflow/src --ext .ts",
     "typecheck": "npm run typecheck --workspaces"
   },
