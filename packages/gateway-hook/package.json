@@ -16,6 +16,10 @@
     "./audit": {
       "import": "./dist/audit.js",
       "types": "./dist/audit.d.ts"
+    },
+    "./policy": {
+      "import": "./dist/policy.js",
+      "types": "./dist/policy.d.ts"
     }
   },
   "scripts": {
