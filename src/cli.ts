@@ -30,7 +30,12 @@ import {
   type SkillMeta,
   type Block,
   type ClassifiedBlock,
+  type ParseOptions,
 } from "@skillc/core";
+import { runEvalHarness, generateEvalReport, type EvalCase, type HostType, type HostRunnerOptions } from "@skillc/eval";
+import { evaluateCommand, createDefaultPolicy, loadPolicyFromFile, mergePolicyWithSkillIR, type CommandPolicy } from "@skillc/gateway-hook";
+import { validateArtifacts, generateReport } from "@skillc/compat-ci";
+import { generateEvalFixture, serializeEvalFixture } from "@skillc/core";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -48,7 +53,10 @@ program
   .option("--script-language <lang>", "Script language: javascript, python, auto", "auto")
   .option("--max-output-tokens <n>", "Max output tokens for generated scripts", "4000")
   .option("--force", "Force recompile even if source unchanged", false)
-  .option("--dry-run", "Generate scripts with dry-run mode (print commands without executing)", false)
+  .option("--dry-run", "Generate scripts with dry-run mode (default)", true)
+  .option("--execute", "Actually execute commands in generated scripts (not dry-run)")
+  .option("--strict", "Require explicit section markers (<!-- skillc:section=... -->)", false)
+  .option("--eval-fixture", "Export evaluation fixture for CI/benchmarking", false)
   .action(async (source, options) => {
     const sourcePath = resolve(source);
     const outputDir = resolve(options.output);
@@ -61,7 +69,7 @@ program
 
     const { meta, ast, contentLines } = parseSkillSource(sourceContent);
     const nodes = extractNodesWithLocation(ast, sourceContent);
-    const classifiedBlocks = classifyNodes(nodes, meta);
+    const classifiedBlocks = classifyNodes(nodes, meta, { strict: options.strict });
     const blocks = extractBlocks(classifiedBlocks);
     const edges = buildGraph(blocks);
     const { blocks: compressedBlocks, edges: compressedEdges } = compressGraph(blocks, edges);
@@ -78,18 +86,29 @@ program
     writeLockfile(lockfile, outputDir);
     writeIR(ir, join(outputDir, "skill.ir.json"));
 
+    const dryRun = !options.execute;
     const emitOptions = {
       outputDir,
       targets: options.targets as ("claude" | "cursor" | "markdown")[],
       maxOutputTokens: parseInt(options.maxOutputTokens, 10),
       scriptLanguage: options.scriptLanguage as "javascript" | "python" | "auto",
-      dryRun: options.dryRun,
+      dryRun,
     };
     await emitAll(ir, emitOptions);
+
+    if (options.evalFixture) {
+      const fixture = generateEvalFixture(ir);
+      const fixturePath = join(outputDir, "eval-fixture.json");
+      writeFileSync(fixturePath, serializeEvalFixture(fixture), "utf-8");
+      console.log(chalk.green(`  Eval fixture written to ${fixturePath}`));
+    }
 
     console.log(chalk.green("✓ Compilation complete"));
     console.log(`  IR hash: ${ir.hash}`);
     console.log(`  Blocks: ${ir.blocks.length}, Edges: ${ir.edges.length}`);
+    if (dryRun) {
+      console.log(chalk.yellow("  Generated scripts run in DRY-RUN mode. Use --execute to run commands."));
+    }
   });
 
 program
@@ -99,13 +118,14 @@ program
   .option("--prompts <prompts...>", "Positive prompts expected to match trigger phrases")
   .option("--negative-prompts <prompts...>", "Negative prompts expected not to match trigger phrases")
   .option("--files <paths...>", "File paths expected to match configured globs")
+  .option("--strict", "Require explicit section markers (<!-- skillc:section=... -->)", false)
   .action((source, options) => {
     const sourcePath = resolve(source);
     const sourceContent = readFileSync(sourcePath, "utf-8");
 
     const { meta, ast, contentLines } = parseSkillSource(sourceContent);
     const nodes = extractNodesWithLocation(ast, sourceContent);
-    const classifiedBlocks = classifyNodes(nodes, meta);
+    const classifiedBlocks = classifyNodes(nodes, meta, { strict: options.strict });
     const blocks = extractBlocks(classifiedBlocks);
     const edges = buildGraph(blocks);
 
@@ -155,13 +175,14 @@ program
   .command("lint")
   .description("Lint the skill for spec compliance")
   .argument("<source>", "Path to SKILL.src.md")
-  .action((source) => {
+  .option("--strict", "Require explicit section markers (<!-- skillc:section=... -->)", false)
+  .action((source, options) => {
     const sourcePath = resolve(source);
     const sourceContent = readFileSync(sourcePath, "utf-8");
 
     const { meta, ast, contentLines } = parseSkillSource(sourceContent);
     const nodes = extractNodesWithLocation(ast, sourceContent);
-    const classifiedBlocks = classifyNodes(nodes, meta);
+    const classifiedBlocks = classifyNodes(nodes, meta, { strict: options.strict });
     const blocks = extractBlocks(classifiedBlocks);
     const edges = buildGraph(blocks);
 
@@ -196,13 +217,14 @@ program
   .description("Output the SkillIR for a source file")
   .argument("<source>", "Path to SKILL.src.md")
   .option("--json", "Output as JSON", true)
+  .option("--strict", "Require explicit section markers (<!-- skillc:section=... -->)", false)
   .action((source, options) => {
     const sourcePath = resolve(source);
     const sourceContent = readFileSync(sourcePath, "utf-8");
 
     const { meta, ast, contentLines } = parseSkillSource(sourceContent);
     const nodes = extractNodesWithLocation(ast, sourceContent);
-    const classifiedBlocks = classifyNodes(nodes, meta);
+    const classifiedBlocks = classifyNodes(nodes, meta, { strict: options.strict });
     const blocks = extractBlocks(classifiedBlocks);
     const edges = buildGraph(blocks);
 
@@ -259,16 +281,90 @@ program
   });
 
 program
-  .command("stats")
-  .description("Show token statistics")
+  .command("eval")
+  .description("Run evaluation harness against skill")
   .argument("<source>", "Path to SKILL.src.md")
-  .action((source) => {
+  .option("--cases <file>", "JSON file with eval cases")
+  .option("--prompt <prompt...>", "Prompt to test (can be used multiple times)")
+  .option("--expected-trigger <bool>", "Expected trigger match for prompt cases", "true")
+  .option("--host <host>", "Execution host: local, claude-code, cursor", "local")
+  .option("--dry-run", "Run in dry-run mode (default)", true)
+  .option("--execute", "Actually execute commands (not dry-run)")
+  .option("--output <file>", "Output report file (default: stdout)")
+  .option("--strict", "Require explicit section markers", false)
+  .action(async (source, options) => {
     const sourcePath = resolve(source);
     const sourceContent = readFileSync(sourcePath, "utf-8");
 
     const { meta, ast, contentLines } = parseSkillSource(sourceContent);
     const nodes = extractNodesWithLocation(ast, sourceContent);
-    const classifiedBlocks = classifyNodes(nodes, meta);
+    const classifiedBlocks = classifyNodes(nodes, meta, { strict: options.strict });
+    const blocks = extractBlocks(classifiedBlocks);
+    const edges = buildGraph(blocks);
+
+    const ir: SkillIR = {
+      version: "0.1",
+      meta: meta as SkillMeta,
+      blocks,
+      edges,
+      hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
+    };
+
+    let cases: EvalCase[] = [];
+
+    if (options.cases) {
+      const casesContent = readFileSync(resolve(options.cases), "utf-8");
+      cases = JSON.parse(casesContent);
+    } else if (options.prompt) {
+      for (const prompt of options.prompt) {
+        cases.push({
+          name: `prompt-${cases.length + 1}`,
+          prompt,
+          expectedTrigger: options.expectedTrigger === "true",
+        });
+      }
+    } else {
+      console.error(chalk.red("Provide either --cases <file> or --prompt <text>"));
+      process.exitCode = 1;
+      return;
+    }
+
+    if (cases.length === 0) {
+      console.error(chalk.red("No evaluation cases provided"));
+      process.exitCode = 1;
+      return;
+    }
+
+    const dryRun = !options.execute;
+    const host = options.host as HostType;
+    const hostOptions: HostRunnerOptions = {};
+    const summary = await runEvalHarness({ skillIR: ir, cases, host, hostOptions, dryRun });
+    const report = generateEvalReport(summary);
+
+    if (options.output) {
+      writeFileSync(resolve(options.output), report, "utf-8");
+      console.log(chalk.green(`Report written to ${options.output}`));
+    } else {
+      console.log(report);
+    }
+
+    if (summary.failed > 0) {
+      process.exitCode = 1;
+    }
+  });
+
+program
+  .command("stats")
+  .description("Show token statistics")
+  .argument("<source>", "Path to SKILL.src.md")
+  .option("--strict", "Require explicit section markers (<!-- skillc:section=... -->)", false)
+  .action((source, options) => {
+    const sourcePath = resolve(source);
+    const sourceContent = readFileSync(sourcePath, "utf-8");
+
+    const { meta, ast, contentLines } = parseSkillSource(sourceContent);
+    const nodes = extractNodesWithLocation(ast, sourceContent);
+    const classifiedBlocks = classifyNodes(nodes, meta, { strict: options.strict });
     const blocks = extractBlocks(classifiedBlocks);
     const edges = buildGraph(blocks);
 
@@ -295,6 +391,114 @@ program
     for (const type of types) {
       const count = ir.blocks.filter(b => b.type === type).length;
       if (count > 0) console.log(`  ${type}s: ${count}`);
+    }
+  });
+
+const policyCmd = program
+  .command("policy")
+  .description("Manage command execution policies");
+
+policyCmd
+  .command("init")
+  .description("Create a default policy file")
+  .option("-o, --output <file>", "Output policy file", "./skillc-policy.json")
+  .action((options) => {
+    const policy = createDefaultPolicy();
+    writeFileSync(resolve(options.output), JSON.stringify(policy, null, 2), "utf-8");
+    console.log(chalk.green(`Default policy created at ${options.output}`));
+  });
+
+policyCmd
+  .command("check")
+  .description("Check if a command is allowed by policy")
+  .argument("<command>", "Command to check")
+  .argument("[args...]", "Command arguments")
+  .option("-p, --policy <file>", "Policy file", "./skillc-policy.json")
+  .option("--env <env>", "Environment name", "default")
+  .action((command, args, options) => {
+    let policy: CommandPolicy;
+    try {
+      policy = loadPolicyFromFile(resolve(options.policy));
+    } catch {
+      console.error(chalk.red(`Policy file not found: ${options.policy}`));
+      process.exitCode = 1;
+      return;
+    }
+    
+    const result = evaluateCommand(policy, command, args, options.env);
+    
+    if (result.allowed) {
+      console.log(chalk.green(`✓ ALLOWED: ${result.reason}`));
+      if (result.requiresApproval) {
+        console.log(chalk.yellow("  ⚠ Requires explicit approval"));
+      }
+    } else {
+      console.log(chalk.red(`✗ DENIED: ${result.reason}`));
+      console.log(chalk.gray(`  Severity: ${result.severity}`));
+      process.exitCode = 1;
+    }
+  });
+
+policyCmd
+  .command("merge")
+  .description("Merge skill actions into policy allowlist")
+  .argument("<skill>", "Path to SKILL.src.md")
+  .option("-p, --policy <file>", "Policy file", "./skillc-policy.json")
+  .option("-o, --output <file>", "Output policy file")
+  .action(async (skill, options) => {
+    const sourcePath = resolve(skill);
+    const sourceContent = readFileSync(sourcePath, "utf-8");
+    
+    const { meta, ast, contentLines } = parseSkillSource(sourceContent);
+    const nodes = extractNodesWithLocation(ast, sourceContent);
+    const classifiedBlocks = classifyNodes(nodes, meta);
+    const blocks = extractBlocks(classifiedBlocks);
+    const edges = buildGraph(blocks);
+    
+    const ir: SkillIR = {
+      version: "0.1",
+      meta: meta as SkillMeta,
+      blocks,
+      edges,
+      hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
+    };
+    
+    let policy: CommandPolicy;
+    try {
+      policy = loadPolicyFromFile(resolve(options.policy));
+    } catch {
+      policy = createDefaultPolicy();
+    }
+    
+    const mergedPolicy = mergePolicyWithSkillIR(policy, ir);
+    const outputFile = options.output ? resolve(options.output) : resolve(options.policy);
+    
+    writeFileSync(outputFile, JSON.stringify(mergedPolicy, null, 2), "utf-8");
+    console.log(chalk.green(`Policy merged and saved to ${outputFile}`));
+  });
+
+program
+  .command("compat")
+  .description("Validate emitted artifacts compatibility")
+  .argument("<outputDir>", "Output directory to validate")
+  .option("-t, --targets <targets...>", "Targets to validate: cursor, markdown, claude, script", ["cursor", "markdown", "script"])
+  .option("--strict", "Fail on warnings", false)
+  .option("--json", "Output JSON report", false)
+  .action((outputDir, options) => {
+    const result = validateArtifacts({
+      outputDir: resolve(outputDir),
+      targets: options.targets as ("cursor" | "markdown" | "claude" | "script")[],
+      strict: options.strict,
+    });
+    
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(generateReport(result));
+    }
+    
+    if (!result.overall) {
+      process.exitCode = 1;
     }
   });
 
