@@ -33,7 +33,9 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsx watch src/index.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext .ts"
   },
   "keywords": ["skills", "compiler", "agents"],
   "author": "yuvraajnarula30@gmail.com",

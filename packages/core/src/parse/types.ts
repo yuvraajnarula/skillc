@@ -144,9 +144,11 @@ export function isBlockOfType<T extends Block>(block: Block, type: BlockType): b
   return block.type === type;
 }
 
+import type { ASTNodeInfo } from "./ast.js";
+
 export interface ClassifiedBlock {
   block: Block;
-  sourceNode: import("./ast.js").ASTNodeInfo;
+  sourceNode: ASTNodeInfo;
   fallbackReason?: string;
 }
 

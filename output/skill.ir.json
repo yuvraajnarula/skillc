@@ -1,0 +1,433 @@
+{
+  "version": "0.1",
+  "meta": {
+    "name": "code-review",
+    "description": "Comprehensive code review skill for pull requests",
+    "version": "1.0.0",
+    "author": "skillc team",
+    "tags": [
+      "code-review",
+      "pull-request",
+      "quality"
+    ],
+    "capabilities": [
+      "filesystem",
+      "network"
+    ],
+    "globs": [
+      "**/*.ts",
+      "**/*.js",
+      "**/*.py",
+      "**/*.md"
+    ],
+    "alwaysApply": false
+  },
+  "blocks": [
+    {
+      "id": "trigger-0",
+      "type": "Trigger",
+      "phrases": [
+        "code review",
+        "review my code",
+        "review this PR",
+        "check my changes"
+      ],
+      "globs": [
+        "**/*.ts",
+        "**/*.js",
+        "**/*.py",
+        "**/*.md"
+      ],
+      "alwaysApply": false,
+      "sourceRef": {
+        "startLine": 13,
+        "endLine": 13,
+        "sourceHash": "58b17265"
+      },
+      "confidence": 0.9
+    },
+    {
+      "id": "rule-0",
+      "type": "Rule",
+      "text": "Always start with a high-level summary before diving into details",
+      "priority": 0,
+      "sourceRef": {
+        "startLine": 19,
+        "endLine": 19,
+        "sourceHash": "36139439"
+      },
+      "confidence": 0.8
+    },
+    {
+      "id": "rule-1",
+      "type": "Rule",
+      "text": "Focus on correctness, security, and maintainability",
+      "priority": 1,
+      "sourceRef": {
+        "startLine": 20,
+        "endLine": 20,
+        "sourceHash": "327d879a"
+      },
+      "confidence": 0.8
+    },
+    {
+      "id": "rule-2",
+      "type": "Rule",
+      "text": "Prefer asking questions over making assumptions",
+      "priority": 2,
+      "sourceRef": {
+        "startLine": 21,
+        "endLine": 21,
+        "sourceHash": "6bfc309b"
+      },
+      "confidence": 0.8
+    },
+    {
+      "id": "rule-3",
+      "type": "Rule",
+      "text": "Never approve code you don't understand",
+      "priority": 3,
+      "sourceRef": {
+        "startLine": 22,
+        "endLine": 22,
+        "sourceHash": "389656db"
+      },
+      "confidence": 0.8
+    },
+    {
+      "id": "rule-4",
+      "type": "Rule",
+      "text": "Check for proper error handling and edge cases",
+      "priority": 4,
+      "sourceRef": {
+        "startLine": 23,
+        "endLine": 23,
+        "sourceHash": "40dca415"
+      },
+      "confidence": 0.8
+    },
+    {
+      "id": "rule-5",
+      "type": "Rule",
+      "text": "Verify tests cover new functionality",
+      "priority": 5,
+      "sourceRef": {
+        "startLine": 24,
+        "endLine": 24,
+        "sourceHash": "650eb6dc"
+      },
+      "confidence": 0.8
+    },
+    {
+      "id": "rule-6",
+      "type": "Rule",
+      "text": "Ensure commit messages are clear and descriptive",
+      "priority": 6,
+      "sourceRef": {
+        "startLine": 25,
+        "endLine": 25,
+        "sourceHash": "59465029"
+      },
+      "confidence": 0.8
+    },
+    {
+      "id": "rule-7",
+      "type": "Rule",
+      "text": "Look for performance implications of changes",
+      "priority": 7,
+      "sourceRef": {
+        "startLine": 26,
+        "endLine": 26,
+        "sourceHash": "16d18166"
+      },
+      "confidence": 0.8
+    },
+    {
+      "id": "step-0",
+      "type": "Step",
+      "instruction": "Fetch the PR diff and changed files",
+      "order": 0,
+      "sourceRef": {
+        "startLine": 29,
+        "endLine": 29,
+        "sourceHash": "2ac03df0"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "step-1",
+      "type": "Step",
+      "instruction": "Run automated checks (lint, typecheck, tests)",
+      "order": 1,
+      "sourceRef": {
+        "startLine": 30,
+        "endLine": 30,
+        "sourceHash": "61bee7db"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "step-2",
+      "type": "Step",
+      "instruction": "Review each changed file for:\n  - Correctness and logic errors\n  - Security vulnerabilities\n  - Code style and consistency\n  - Performance considerations\n  - Test coverage",
+      "order": 2,
+      "sourceRef": {
+        "startLine": 31,
+        "endLine": 36,
+        "sourceHash": "d6b9eea"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "step-3",
+      "type": "Step",
+      "instruction": "Summarize findings with severity levels",
+      "order": 3,
+      "sourceRef": {
+        "startLine": 37,
+        "endLine": 37,
+        "sourceHash": "25cd162f"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "step-4",
+      "type": "Step",
+      "instruction": "Provide actionable feedback",
+      "order": 4,
+      "sourceRef": {
+        "startLine": 38,
+        "endLine": 38,
+        "sourceHash": "24634cf6"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "check-0",
+      "type": "Check",
+      "kind": "file",
+      "params": {
+        "path": "package.json exists"
+      },
+      "onFail": "stop",
+      "sourceRef": {
+        "startLine": 41,
+        "endLine": 41,
+        "sourceHash": "58145816"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "check-1",
+      "type": "Check",
+      "kind": "json",
+      "params": {
+        "path": "package.json valid"
+      },
+      "onFail": "stop",
+      "sourceRef": {
+        "startLine": 42,
+        "endLine": 42,
+        "sourceHash": "1b65f006"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "check-2",
+      "type": "Check",
+      "kind": "exit",
+      "params": {
+        "command": "npm",
+        "args": [
+          "run",
+          "lint"
+        ]
+      },
+      "onFail": "stop",
+      "sourceRef": {
+        "startLine": 43,
+        "endLine": 43,
+        "sourceHash": "2f32b8f1"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "check-3",
+      "type": "Check",
+      "kind": "exit",
+      "params": {
+        "command": "npm",
+        "args": [
+          "run",
+          "typecheck"
+        ]
+      },
+      "onFail": "stop",
+      "sourceRef": {
+        "startLine": 44,
+        "endLine": 44,
+        "sourceHash": "72f1da20"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "check-4",
+      "type": "Check",
+      "kind": "exit",
+      "params": {
+        "command": "npm",
+        "args": [
+          "test"
+        ]
+      },
+      "onFail": "stop",
+      "sourceRef": {
+        "startLine": 45,
+        "endLine": 45,
+        "sourceHash": "4da9a275"
+      },
+      "confidence": 0.85
+    },
+    {
+      "id": "action-0",
+      "sourceRef": {
+        "startLine": 48,
+        "endLine": 50,
+        "sourceHash": "3b69f2f9"
+      },
+      "confidence": 0.8,
+      "type": "Action",
+      "command": "npm",
+      "args": [
+        "run",
+        "lint"
+      ]
+    },
+    {
+      "id": "action-1",
+      "sourceRef": {
+        "startLine": 51,
+        "endLine": 53,
+        "sourceHash": "3d122d3c"
+      },
+      "confidence": 0.8,
+      "type": "Action",
+      "command": "npm",
+      "args": [
+        "run",
+        "typecheck"
+      ]
+    },
+    {
+      "id": "action-2",
+      "sourceRef": {
+        "startLine": 54,
+        "endLine": 56,
+        "sourceHash": "3718c393"
+      },
+      "confidence": 0.8,
+      "type": "Action",
+      "command": "npm",
+      "args": [
+        "test"
+      ]
+    },
+    {
+      "id": "reference-0",
+      "type": "Reference",
+      "path": "CONTRIBUTING.md",
+      "summary": "See CONTRIBUTING.md for contribution guidelines",
+      "sourceRef": {
+        "startLine": 59,
+        "endLine": 59,
+        "sourceHash": "269dc4a"
+      },
+      "confidence": 0.8
+    },
+    {
+      "id": "reference-1",
+      "type": "Reference",
+      "path": "docs/code-review-checklist.md",
+      "summary": "See docs/code-review-checklist.md for detailed checklist checklist",
+      "sourceRef": {
+        "startLine": 60,
+        "endLine": 60,
+        "sourceHash": "54ed3238"
+      },
+      "confidence": 0.8
+    }
+  ],
+  "edges": [
+    {
+      "from": "rule-7",
+      "to": "step-0",
+      "type": "seq"
+    },
+    {
+      "from": "step-0",
+      "to": "step-1",
+      "type": "seq"
+    },
+    {
+      "from": "step-1",
+      "to": "step-2",
+      "type": "seq"
+    },
+    {
+      "from": "step-2",
+      "to": "step-3",
+      "type": "seq"
+    },
+    {
+      "from": "step-3",
+      "to": "step-4",
+      "type": "seq"
+    },
+    {
+      "from": "step-4",
+      "to": "check-0",
+      "type": "seq"
+    },
+    {
+      "from": "check-0",
+      "to": "check-1",
+      "type": "seq"
+    },
+    {
+      "from": "check-1",
+      "to": "check-2",
+      "type": "seq"
+    },
+    {
+      "from": "check-2",
+      "to": "check-3",
+      "type": "seq"
+    },
+    {
+      "from": "check-3",
+      "to": "check-4",
+      "type": "seq"
+    },
+    {
+      "from": "check-4",
+      "to": "action-0",
+      "type": "onSuccess"
+    },
+    {
+      "from": "check-4",
+      "to": "action-0",
+      "type": "onFail"
+    },
+    {
+      "from": "action-0",
+      "to": "action-1",
+      "type": "seq"
+    },
+    {
+      "from": "action-1",
+      "to": "action-2",
+      "type": "seq"
+    }
+  ],
+  "hash": "b61359b994ace066"
+}

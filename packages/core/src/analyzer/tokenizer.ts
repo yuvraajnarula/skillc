@@ -1,4 +1,5 @@
-import { encoding_for_model, TiktokenModel } from "tiktoken";
+import type { TiktokenModel } from "tiktoken";
+import { encoding_for_model } from "tiktoken";
 import type { SkillIR, TriggerBlock } from "../parse/types.js";
 
 export interface TokenAnalysis {

@@ -3,13 +3,14 @@ import addFormats from "ajv-formats";
 import { readFileSync, readdirSync, statSync, existsSync } from "fs";
 import { join, extname, dirname } from "path";
 import { fileURLToPath } from "url";
-import {
+import type {
   CursorRuleSchema,
   SkillMarkdownSchema,
   ScriptSchema,
   CompatReport,
   ValidationError,
-  ValidationWarning,
+  ValidationWarning} from "./schemas.js";
+import {
   cursorRuleSchema,
   skillMarkdownSchema,
   scriptSchema,
