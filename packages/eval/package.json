@@ -21,7 +21,7 @@
   },
   "optionalDependencies": {
     "openai": "^4.0.0",
-    "@anthropic-ai/sdk": "^0.24.0"
+    "@anthropic-ai/sdk": "^1.16.0"
   },
   "devDependencies": {
     "typescript": "^5.4.0",
