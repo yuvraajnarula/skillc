@@ -1,0 +1,12 @@
+# Global owners
+* @yuvraajnarula30
+
+# Package-specific owners
+/packages/core/ @yuvraajnarula30
+/packages/gateway-hook/ @yuvraajnarula30
+/packages/eval/ @yuvraajnarula30
+/packages/compat-ci/ @yuvraajnarula30
+/packages/skill-workflow/ @yuvraajnarula30
+
+# CI/CD
+/.github/ @yuvraajnarula30

@@ -10,28 +10,34 @@
     "build": "npm run build --workspaces && tsc src/cli.ts --outDir dist --target ES2022 --module NodeNext --moduleResolution NodeNext --esModuleInterop --strict --skipLibCheck --resolveJsonModule",
     "dev": "tsx watch packages/core/src/index.ts",
     "test": "npm run test --workspaces",
-    "lint": "eslint packages --ext .ts",
+    "lint": "eslint packages/core/src packages/gateway-hook/src packages/eval/src packages/compat-ci/src packages/skill-workflow/src --ext .ts",
     "typecheck": "npm run typecheck --workspaces"
   },
-  "keywords": ["skills", "compiler", "agents", "claude", "cursor"],
+  "keywords": [
+    "skills",
+    "compiler",
+    "agents",
+    "claude",
+    "cursor"
+  ],
   "author": "yuvraajnarula30@gmail.com",
   "license": "MIT",
   "dependencies": {
-    "chalk": "^5.3.0",
-    "commander": "^12.0.0",
     "@skillc/core": "file:./packages/core",
-    "@skillc/eval": "file:./packages/eval"
+    "@skillc/eval": "file:./packages/eval",
+    "chalk": "^5.3.0",
+    "commander": "^12.0.0"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.0.0",
     "@types/xxhashjs": "^0.2.0",
-    "typescript": "^5.5.0",
-    "tsx": "^4.16.0",
-    "vitest": "^2.0.0",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
     "eslint": "^9.0.0",
-    "@typescript-eslint/eslint-plugin": "^8.0.0",
-    "@typescript-eslint/parser": "^8.0.0"
+    "tsx": "^4.16.0",
+    "typescript": "^5.5.0",
+    "vitest": "^2.0.0"
   },
   "engines": {
     "node": ">=20.0.0"
