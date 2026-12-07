@@ -29,3 +29,6 @@ npm-debug.log*
 # Test directories
 test-token-budget/
 test-token-budget2/
+
+# Benchmark results
+packages/core/bench/results.json
