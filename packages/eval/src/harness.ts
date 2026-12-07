@@ -1,5 +1,5 @@
 import type { SkillIR, Block, TriggerBlock, CheckBlock, ActionBlock, StepBlock } from "@skillc/core";
-import { EvalCache } from "./eval-cache.js";
+import type { EvalCache } from "./eval-cache.js";
 import { extractScriptBlocks, generateScript } from "@skillc/core/emit/skill";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "fs";
 import { join } from "path";
