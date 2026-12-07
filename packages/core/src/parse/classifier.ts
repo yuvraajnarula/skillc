@@ -6,25 +6,104 @@ import { createBlockId } from "./types.js";
 
 
 
-// Helper to extract all text content from an AST node
-export function extractAllText(node: any): string {
-  const parts: string[] = [];
-  
-  function walk(n: any) {
-    if (!n) return;
-    if (n.type === "text") {
-      parts.push(n.value || "");
-    } else if (n.children) {
-      for (const child of n.children) {
-        walk(child);
-      }
-    }
-  }
-  
-  walk(node);
-  return parts.join(" ");
-}
-
+// Helper to extract all text content from an AST node
+export function extractAllText(node: any): string {
+  const parts: string[] = [];
+  
+  function walk(n: any) {
+    if (!n) return;
+    if (n.type === "text") {
+      parts.push(n.value || "");
+    } else if (n.children) {
+      for (const child of n.children) {
+        walk(child);
+      }
+    }
+  }
+  
+  walk(node);
+  return parts.join(" ");
+}
+
+// Helper to extract code blocks from AST nodes - returns as ClassifiedBlock for compatibility
+export function extractCodeBlocks(nodes: ASTNodeInfo[]): ClassifiedBlock[] {
+  const blocks: ClassifiedBlock[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const info = nodes[i];
+    if (!info) continue;
+    if (info.node?.type === "codeBlock") {
+      const node = info.node as any;
+      const lang = node.lang?.toLowerCase() || "";
+      const content = node.value;
+      const sourceHash = computeSourceHash(info.content);
+      
+      if (!["bash", "sh", "shell", "zsh", "fish", "json", "yaml", "yml"].includes(lang)) {
+        continue;
+      }
+      
+      const lower = content.toLowerCase();
+      const baseBlock = {
+        id: createBlockId("Action", blocks.length),
+        type: "Action" as const,
+        command: extractCommand(content),
+        args: extractArgs(content),
+        sourceRef: {
+          startLine: info.startLine,
+          endLine: info.endLine,
+          sourceHash,
+        },
+        confidence: 0.8,
+      };
+      
+      let block: Block;
+      let fallbackReason: string | undefined;
+      
+      if (lower.startsWith("# check:") || lower.startsWith("# verify:") || lower.startsWith("# assert:")) {
+        block = {
+          ...baseBlock,
+          id: createBlockId("Check", blocks.length),
+          type: "Check",
+          kind: "exit",
+          params: extractCheckParams(content),
+          onFail: "stop",
+        } as CheckBlock;
+        fallbackReason = "explicit check marker in code fence";
+      } else if (lower.startsWith("# action:") || lower.startsWith("# run:") || lower.startsWith("# cmd:")) {
+        block = {
+          ...baseBlock,
+          id: createBlockId("Action", blocks.length),
+          type: "Action",
+          command: extractCommand(content),
+          args: extractArgs(content),
+        } as ActionBlock;
+        fallbackReason = "explicit action marker in code fence";
+      } else if (CHECK_KEYWORDS.some(k => lower.includes(k))) {
+        block = {
+          ...baseBlock,
+          id: createBlockId("Check", blocks.length),
+          type: "Check",
+          kind: lang === "json" ? "json" : lang === "yaml" || lang === "yml" ? "yaml" : "exit",
+          params: extractCheckParams(content),
+          onFail: "stop",
+        } as CheckBlock;
+        fallbackReason = "check keyword heuristic in code fence";
+      } else {
+        block = {
+          ...baseBlock,
+          id: createBlockId("Action", blocks.length),
+          type: "Action",
+          command: extractCommand(content),
+          args: extractArgs(content),
+        } as ActionBlock;
+        fallbackReason = "defaulted to Action";
+      }
+      
+      blocks.push({ block, sourceNode: info, fallbackReason });
+    }
+  }
+  return blocks;
+}
+
 const TRIGGER_KEYWORDS = ["trigger", "activate", "when", "phrase", "globs", "alwaysapply"];
 const STEP_KEYWORDS = ["step", "first", "then", "next", "finally", "procedure", "process"];
 const CHECK_KEYWORDS = ["check", "verify", "assert", "validate", "ensure", "confirm", "must", "should"];
@@ -548,13 +627,14 @@ function parseReferencesFromItems(items: ASTNodeInfo[], startCounter: number): C
 // Stage 2: lightweight zero-dependency n-gram overlap against canonical centroids
 // (no embedding model; purely lexical, runs in milliseconds).
 
-interface SectionContentSignature {
-  codeBlockRatio: number;
-  imperativeVerbCount: number;
-  numberedListCount: number;
-  yamlOrAssertCount: number;
-  totalLines: number;
-  text: string;
+interface SectionContentSignature {
+  codeBlockRatio: number;
+  codeBlockCount: number;
+  imperativeVerbCount: number;
+  numberedListCount: number;
+  yamlOrAssertCount: number;
+  totalLines: number;
+  text: string;
 }
 
 const IMPERATIVE_VERBS = new Set([
@@ -748,9 +828,9 @@ function extractGlobs(content: string): string[] {
   return globs;
 }
 
-function extractWhen(content: string): string | undefined {
-  const match = content.match(/when[:\s]+([^\n]+)/i);
-  return match?.[1]?.trim();
+function extractWhen(content: string): string | undefined {
+  const match = content.match(/when[:\s]+([^\n]+)/i);
+  return match && match[1] ? match[1].trim() : undefined;
 }
 
 function cleanInstruction(content: string): string {
@@ -790,25 +870,25 @@ function extractCommand(content: string): string {
   for (const line of lines) {
     const trimmed = line.trim();
     if (trimmed && !trimmed.startsWith("#") && !trimmed.startsWith("//") && !trimmed.startsWith("```")) {
-      const parts = trimmed.split(/\s+/);
-      return parts[0] || "";
+            const parts = trimmed.split(/\s+/);
+      return parts[0] ?? "";
     }
   }
   return "";
 }
 
-function extractArgs(content: string): string[] {
-  const lines = content.split("\n");
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed && !trimmed.startsWith("#") && !trimmed.startsWith("//") && !trimmed.startsWith("```")) {
-      const parts = trimmed.split(/\s+/);
-      return parts.slice(1);
-    }
-  }
-  return [];
-}
-
+function extractArgs(content: string): string[] {
+  const lines = content.split("\n");
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed && !trimmed.startsWith("#") && !trimmed.startsWith("//") && !trimmed.startsWith("```")) {
+      const parts = trimmed.split(/\s+/);
+      return parts.slice(1);
+    }
+  }
+  return [];
+}
+
 function extractCondition(content: string): string {
   const match = content.match(/(?:if|when|unless)\s+([^\n]+)/i);
   return match?.[1]?.trim() || content.trim();
@@ -840,9 +920,9 @@ export function classifyNodes(nodes: ASTNodeInfo[], meta: SkillMeta, options: Pa
     return node.type !== "yaml";
   });
 
-  const triggerBlocks = extractTriggerBlocks(nodes, meta);
-  const sectionBlocks = extractSectionBlocks(contentNodes, meta, options.strict);
-  const codeBlocks = extractCodeBlocks(contentNodes);
+    const triggerBlocks = extractTriggerBlocks(nodes, meta);
+  const sectionBlocks = extractSectionBlocks(contentNodes, meta, options.strict);
+  const codeBlocks = extractCodeBlocks(nodes);
 
   // Combine and deduplicate by sourceRef
   const allBlocks = [...triggerBlocks, ...sectionBlocks, ...codeBlocks];
