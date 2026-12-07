@@ -9,11 +9,22 @@ export type BlockType =
   | "Script"
   | "Macro";
 
+export type CompressionTier = 0 | 1 | 2;
+
+export interface CompressionMeta {
+  tier: CompressionTier;
+  strategy: "verbatim" | "distill" | "index" | "spill";
+  originalTokens?: number;
+  compressedTokens?: number;
+  spillPath?: string;
+}
+
 export interface BaseBlock {
   id: string;
   type: BlockType;
   sourceRef: { startLine: number; endLine: number; sourceHash: string };
   confidence: number;
+  compression?: CompressionMeta;
 }
 
 export interface TriggerBlock extends BaseBlock {
@@ -173,6 +184,13 @@ export interface CompileOptions {
   maxOutputTokens?: number;
   tokenBudget?: TokenBudgetConfig;
   target?: "claude" | "cursor" | "markdown";
+  compression?: {
+    aggressive?: boolean;
+    preserveChecks?: boolean;
+    preserveReferences?: boolean;
+    tier0Only?: boolean;
+    spillThreshold?: number;
+  };
 }
 
 export interface EvalFixture {

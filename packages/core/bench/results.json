@@ -1,0 +1,120 @@
+{
+  "timestamp": "2026-12-06T10:22:20.963Z",
+  "nodeVersion": "v24.11.1",
+  "platform": "win32",
+  "arch": "x64",
+  "results": [
+    {
+      "name": "parseSkillSource",
+      "avgMs": 6.540312000000013,
+      "minMs": 2.488800000000083,
+      "maxMs": 31.564499999999953,
+      "p95Ms": 12.81750000000011,
+      "iterations": 100
+    },
+    {
+      "name": "extractNodesWithLocation",
+      "avgMs": 0.6539840000000459,
+      "minMs": 0.29680000000007567,
+      "maxMs": 4.164999999999964,
+      "p95Ms": 2.715099999999893,
+      "iterations": 100
+    },
+    {
+      "name": "classifyNodes",
+      "avgMs": 0.288081000000002,
+      "minMs": 0.1552999999998974,
+      "maxMs": 1.2738000000003922,
+      "p95Ms": 0.7089000000000851,
+      "iterations": 100
+    },
+    {
+      "name": "extractBlocks",
+      "avgMs": 0.002628999999969892,
+      "minMs": 0.001099999999951251,
+      "maxMs": 0.034799999999904685,
+      "p95Ms": 0.0032999999998537533,
+      "iterations": 100
+    },
+    {
+      "name": "buildGraph",
+      "avgMs": 0.02063799999998537,
+      "minMs": 0.0037999999999556167,
+      "maxMs": 0.1789000000003398,
+      "p95Ms": 0.10010000000011132,
+      "iterations": 100
+    },
+    {
+      "name": "compressGraph",
+      "avgMs": 0.09710999999997512,
+      "minMs": 0.041600000000016735,
+      "maxMs": 1.0741000000002714,
+      "p95Ms": 0.24339999999983775,
+      "iterations": 100
+    },
+    {
+      "name": "computeIRHash + IR construction",
+      "avgMs": 0.33804000000000545,
+      "minMs": 0.11380000000008295,
+      "maxMs": 4.578499999999622,
+      "p95Ms": 1.2252000000003136,
+      "iterations": 100
+    },
+    {
+      "name": "generateSkillMarkdown (minifyProse)",
+      "avgMs": 0.03962599999994836,
+      "minMs": 0.020599999999831198,
+      "maxMs": 0.42219999999997526,
+      "p95Ms": 0.09960000000000946,
+      "iterations": 100
+    },
+    {
+      "name": "generateScript (javascript)",
+      "avgMs": 0.12279099999999289,
+      "minMs": 0.053800000000137516,
+      "maxMs": 0.9589000000000851,
+      "p95Ms": 0.3469000000000051,
+      "iterations": 100
+    },
+    {
+      "name": "emitGateManifest",
+      "avgMs": 0.12192000000000007,
+      "minMs": 0.03440000000000509,
+      "maxMs": 2.4699000000000524,
+      "p95Ms": 0.23869999999988067,
+      "iterations": 100
+    },
+    {
+      "name": "computeTokenStats",
+      "avgMs": 19.839149999999986,
+      "minMs": 12.019400000000132,
+      "maxMs": 67.7525999999998,
+      "p95Ms": 32.402700000000095,
+      "iterations": 100
+    },
+    {
+      "name": "minifyProse (large IR)",
+      "avgMs": 0.2511999999999989,
+      "minMs": 0.021600000000034925,
+      "maxMs": 14.113299999999981,
+      "p95Ms": 0.6880000000001019,
+      "iterations": 100
+    },
+    {
+      "name": "minifyProseStream (large IR)",
+      "avgMs": 0.08273099999998522,
+      "minMs": 0.02250000000003638,
+      "maxMs": 2.9526999999998225,
+      "p95Ms": 0.136000000000422,
+      "iterations": 100
+    },
+    {
+      "name": "Full compile pipeline",
+      "avgMs": 15.832642000000032,
+      "minMs": 10.967200000000048,
+      "maxMs": 24.688500000000204,
+      "p95Ms": 23.807999999999993,
+      "iterations": 50
+    }
+  ]
+}
