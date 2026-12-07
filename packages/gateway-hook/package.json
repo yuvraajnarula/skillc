@@ -32,7 +32,7 @@
     "@skillc/core": "file:../core"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.11",
     "typescript": "^5.5.0",
     "vitest": "^2.0.0"
   },
