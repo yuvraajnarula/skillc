@@ -340,7 +340,7 @@ function extractSectionBlocks(nodes: ASTNodeInfo[], meta: SkillMeta, strict: boo
             type: "Rule",
             text: itemText || sig.text.slice(0, 500),
             priority: 0,
-            sourceRef: { startLine: listItems[0].startLine, endLine: listItems[listItems.length - 1].endLine, sourceHash },
+            sourceRef: { startLine: listItems[0]!.startLine, endLine: listItems[listItems.length - 1]!.endLine, sourceHash },
             confidence: scored.confidence,
                     } as RuleBlock;
 
@@ -376,7 +376,7 @@ function extractSectionBlocks(nodes: ASTNodeInfo[], meta: SkillMeta, strict: boo
           } as ActionBlock;
         }
 
-        blocks.push({ block, sourceNode: listItems[0] ?? undefined, fallbackReason: scored.reason });
+        blocks.push({ block, sourceNode: listItems[0]!, fallbackReason: scored.reason });
       }
     }
   }
