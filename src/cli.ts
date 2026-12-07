@@ -26,12 +26,15 @@ import {
   analyzeTokens,
   evaluateTriggers,
   lintSkill,
+  compileSkill,
   type SkillIR,
   type SkillMeta,
   type Block,
   type ClassifiedBlock,
   type ParseOptions,
   type TokenBudgetConfig,
+  type MinifyOptions,
+  type MinifyStats,
 } from "@skillc/core";
 import { runEvalHarness, generateEvalReport, type EvalCase, type HostType, type HostRunnerOptions } from "@skillc/eval";
 import { evaluateCommand, createDefaultPolicy, loadPolicyFromFile, mergePolicyWithSkillIR, type CommandPolicy } from "@skillc/gateway-hook";
@@ -304,6 +307,7 @@ program
   .option("--execute", "Actually execute commands (not dry-run)")
   .option("--output <file>", "Output report file (default: stdout)")
   .option("--strict", "Require explicit section markers", false)
+  .option("--compare-baseline", "Also run trigger checks against raw SKILL.src.md and report delta", false)
   .action(async (source, options) => {
     const sourcePath = resolve(source);
     const sourceContent = readFileSync(sourcePath, "utf-8");
@@ -353,6 +357,39 @@ program
     const summary = await runEvalHarness({ skillIR: ir, cases, host, hostOptions, dryRun });
     const report = generateEvalReport(summary);
 
+    if (options.compareBaseline) {
+      console.log();
+      console.log("## Baseline comparison (raw SKILL.src.md vs compiled)");
+      const baselineCases = {
+        positivePrompts: cases.map(c => c.prompt),
+        negativePrompts: cases.filter(c => !c.expectedTrigger).map(c => c.prompt),
+        filePaths: cases.flatMap(c => c.files ?? []),
+      };
+      const compiledResult = evaluateTriggers(ir, baselineCases);
+      const rawIR: SkillIR = {
+        version: "0.1",
+        meta: meta as SkillMeta,
+        blocks,
+        edges,
+        hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
+      };
+      const rawResult = evaluateTriggers(rawIR, baselineCases);
+
+      const baselinePassed = compiledResult.passed ? chalk.green("PASS") : chalk.red("FAIL");
+      const rawPassed = rawResult.passed ? chalk.green("PASS") : chalk.red("FAIL");
+      console.log(`  Raw source:    ${rawPassed} (${compiledResult.positivePrompts.filter(r => r.matched).length}/${baselineCases.positivePrompts.length} positive, ${compiledResult.negativePrompts.filter(r => !r.matched).length}/${baselineCases.negativePrompts.length} negative)`);
+      console.log(`  Compiled:      ${baselinePassed} (${compiledResult.positivePrompts.filter(r => r.matched).length}/${baselineCases.positivePrompts.length} positive, ${compiledResult.negativePrompts.filter(r => !r.matched).length}/${baselineCases.negativePrompts.length} negative)`);
+
+      const triggerDelta = Math.abs(
+        compiledResult.positivePrompts.filter(r => r.matched).length - rawResult.positivePrompts.filter(r => r.matched).length
+      );
+      if (triggerDelta === 0) {
+        console.log(chalk.green("  Trigger regression: 0 (no change in trigger matching)"));
+      } else {
+        console.log(chalk.yellow(`  Trigger regression: ${triggerDelta} trigger(s) differ between raw and compiled`));
+      }
+    }
+
     if (options.output) {
       writeFileSync(resolve(options.output), report, "utf-8");
       console.log(chalk.green(`Report written to ${options.output}`));
@@ -367,43 +404,53 @@ program
 
 program
   .command("stats")
-  .description("Show token statistics")
+  .description("Show token statistics and compression breakdown")
   .argument("<source>", "Path to SKILL.src.md")
   .option("--strict", "Require explicit section markers (<!-- skillc:section=... -->)", false)
-  .option("--token-budget <n>", "Token budget for optimized output", "5000")
+  .option("--targets <targets...>", "Targets to show budgets for: claude, cursor, markdown", ["claude", "cursor", "markdown"])
   .action((source, options) => {
     const sourcePath = resolve(source);
     const sourceContent = readFileSync(sourcePath, "utf-8");
 
+    const targets = options.targets as ("claude" | "cursor" | "markdown")[];
+
+    console.log("Token Analysis");
+    console.log();
+
+    for (const target of targets) {
+      const budget = target === "claude" ? 150 : target === "cursor" ? 200 : 5000;
+      const result = compileSkill(sourceContent, {
+        target,
+        tokenBudget: {
+          [target]: budget,
+        },
+        compression: { tier0Only: false },
+      });
+      const stats = result.tokenStats;
+      const compression = stats.compression!;
+
+      console.log(`## ${target} (budget: ${budget} tokens)`);
+      console.log(`  Raw IR tokens: ${compression.rawTokens}`);
+      console.log(`  Compiled tokens: ${compression.compiledTokens} (${compression.compiledTokens > budget ? chalk.red('OVER BUDGET') : chalk.green('within budget')})`);
+      console.log(`  Savings: ${compression.rawTokens - compression.compiledTokens} tokens (${((compression.rawTokens - compression.compiledTokens) / compression.rawTokens * 100).toFixed(1)}%)`);
+      console.log(`  Compression passes: ${compression.compressionPasses.join(', ') || 'none'}`);
+      console.log(`  Blocks: ${compression.originalBlocks} → ${compression.compressedBlocks}`);
+      if (compression.distilledRules > 0) console.log(`  Distilled rules: ${compression.distilledRules}`);
+      if (compression.distilledSteps > 0) console.log(`  Distilled steps: ${compression.distilledSteps}`);
+      if (compression.spilledReferences > 0) console.log(`  Spilled references: ${compression.spilledReferences}`);
+      console.log();
+    }
+
+    // Show block counts from the full IR
     const { meta, ast, contentLines } = parseSkillSource(sourceContent);
     const nodes = extractNodesWithLocation(ast, sourceContent);
     const classifiedBlocks = classifyNodes(nodes, meta, { strict: options.strict });
     const blocks = extractBlocks(classifiedBlocks);
-    const edges = buildGraph(blocks);
 
-    const ir: SkillIR = {
-      version: "0.1",
-      meta: meta as SkillMeta,
-      blocks,
-      edges,
-      hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks, edges }),
-    };
-
-    const tokenBudget = parseInt(options.tokenBudget, 10);
-    const { originalTokens, optimizedTokens, savings, savingsPercent } = analyzeTokens(
-      sourceContent,
-      generateSkillMarkdown(ir, { maxTokens: tokenBudget })
-    );
-
-    console.log("Token Analysis");
-    console.log(`  Original: ${originalTokens} tokens`);
-    console.log(`  Optimized: ${optimizedTokens} tokens (budget: ${tokenBudget})`);
-    console.log(`  Savings: ${savings} tokens (${savingsPercent.toFixed(1)}%)`);
-    console.log();
-    console.log(`Blocks: ${ir.blocks.length}`);
+    console.log(`Blocks (full IR): ${blocks.length}`);
     const types = ["Trigger", "Rule", "Step", "Check", "Action", "Reference", "Script", "Macro"] as const;
     for (const type of types) {
-      const count = ir.blocks.filter(b => b.type === type).length;
+      const count = blocks.filter(b => b.type === type).length;
       if (count > 0) console.log(`  ${type}s: ${count}`);
     }
   });

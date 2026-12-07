@@ -18,17 +18,17 @@ export interface EvaluationContext {
 
 export function evaluateGate(manifest: GateManifest, context: EvaluationContext): EvaluationResult {
   // Check negative triggers
-  if (context.triggerPhrase) {
-    for (const trigger of manifest.triggers) {
-      if (trigger.negativePhrases?.some((np: string) => context.triggerPhrase!.toLowerCase().includes(np.toLowerCase()))) {
-        return {
-          allowed: false,
-          reason: `Negative trigger matched: ${context.triggerPhrase}`,
-          gate: "negative-trigger",
-        };
+        if (context.triggerPhrase) {
+        for (const trigger of manifest.triggers) {
+          if (trigger.negativePhrases?.some((np: string) => context.triggerPhrase!.toLowerCase().includes(np.toLowerCase()))) {
+            return {
+              allowed: false,
+              reason: `Negative trigger matched: ${context.triggerPhrase}`,
+              gate: "negative-trigger",
+            };
+          }
+        }
       }
-    }
-  }
 
   // Check preconditions
   for (const pre of manifest.preconditions) {

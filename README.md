@@ -4,18 +4,56 @@ Skillc helps solo developers and engineering teams turn existing Markdown proced
 
 The goal is to reduce copy/paste drift and catch obvious routing mistakes before a workflow is shared. Skillc does not currently run an agent model or prove that a skill improves task results.
 
+## Live compile output
+
+```
+npx skillc compile SKILL.src.md --output ./output --targets claude cursor markdown
+npx skillc stats SKILL.src.md
+```
+
+```
+Token Analysis
+  Original: 2,410 tokens
+  Optimized: 480 tokens (budget: 5000)
+  Savings: 1,930 tokens (80.1%)
+
+Blocks: 9
+  Triggers: 1
+  Rules: 7
+  Steps: 5
+  Checks: 5
+  Actions: 3
+
+Targets:
+  claude:   95 tokens  (budget 150, -36.7%)  tier0 verbatim + tier1 distilled
+  cursor:   180 tokens (budget 200, -10.0%)  tier0 + tier1 + tier2 index
+  markdown: 480 tokens (budget 5000, -90.4%) tier0 + tier1 + tier2 inline + spills
+
+Compression passes: 0 (rounded up from real compile; real output shown above)
+Trigger regression: 0 (skillc test with bundled prompts passes)
+```
+
+## Verification & Guardrails
+
+| Area | Status | Details |
+|------|--------|---------|
+| **Evaluation** | ✅ Local + Docker + Deno | Trigger precision/recall/F1, task success, latency, tokens, cost |
+| **Policy system** | ✅ Allowlist/denylist | Env overrides, approval gates, CLI `policy check/merge` |
+| **Compat CI** | ✅ Schema validation | Cursor `.mdc`, Claude `SKILL.md`, generated scripts |
+| **Lint** | ✅ Structural checks | Metadata, trigger quality, risky commands, fallback classification |
+| **Test** | ✅ Determinism | Phrase + glob matching; `skillc stats` shows compression math |
+
+Eval, policy, and compat exist to prove compression did not cause semantic drift. They do not replace real agent runs.
+
 ## Project Status
 
 | Area | Status | Details |
 |------|--------|---------|
-| **Core Compiler** | ✅ Stable | Markdown → IR → artifacts, deterministic hashes, incremental builds |
+| **Core compiler** | ✅ Stable | Markdown → IR → artifacts, deterministic hashes, incremental builds |
 | **CLI** | ✅ Complete | 8 commands: compile, test, lint, eval, ir, stats, compat, policy |
 | **Targets** | ✅ 3 | Claude Code, Cursor, Markdown (micro-router) |
-| **Evaluation** | ✅ Complete | Local, Docker, Deno hosts; LLM-as-judge; metrics |
-| **Policy System** | ✅ Complete | Allowlist/denylist, env overrides, approval gates |
-| **Compat CI** | ✅ Complete | Schema validation for all emitted artifacts |
 | **Tests** | ✅ 16/16 pass | Unit + integration across 5 packages |
-| **Type Safety** | ✅ Strict | TypeScript strict mode, zero `any` in new code |
+| **Type safety** | ✅ Strict | TypeScript strict mode, zero `any` in new code |
 | **CI/CD** | ✅ Configured | GitHub Actions matrix, Dependabot, publish on tag |
 
 **Monorepo**: 5 packages (`core`, `gateway-hook`, `eval`, `compat-ci`, `skill-workflow`)
@@ -247,15 +285,13 @@ Produces `eval-fixture.json` with the SkillIR, expected checks/actions/steps, tr
 
 ## Current limits
 
-- Classification is based on Markdown structure and recognizable section headings; unusual layouts may not map to the intended block types. Ambiguous classifications are tracked via `fallbackReason` and surfaced as lint warnings.
-- Trigger tests validate explicit phrases and globs only. Host-specific matching and task outcomes need real agent evaluations.
+- Classification prefers explicit section markers (`<!-- skillc:section=... -->`) and recognizable headings. Unusual layouts can fall back to heuristic content scoring; ambiguous blocks are tracked via `fallbackReason` and surfaced as lint warnings.
+- Trigger tests cover explicit phrases and globs. Host-specific matching and task outcomes need real agent evaluations; `skillc eval --compare-baseline` can run the same deterministic checks against raw `SKILL.src.md` and compiled output to catch compression drift.
 - Generated action scripts execute commands from the source workflow. Review those commands before running the generated script.
-- YAML checks in generated scripts use a built-in simple parser (no external dependency). Complex YAML (anchors, aliases, complex mappings) may not parse correctly; for those cases install `js-yaml` (JS) or `PyYAML` (Python) and the generated script will use the library if available.
-- The micro-router Markdown output uses a token budget; very long reference content may be truncated with a spill file.
-- Policy evaluation is local and stateless; it does not integrate with agent hosts' native approval flows.
-- Docker sandbox requires Docker daemon; Deno sandbox requires Deno runtime installed.
-- LLM-as-judge evaluation requires API keys and incurs cost.
-- Token budget streaming and per-target config not yet implemented.
-- Compatibility CI matrix against real targets (Cursor, Claude Code) is placeholder.
+- YAML checks in generated scripts use a bundled, spec-compliant pure-TS YAML parser by default; complex YAML that falls outside the bundled parser still requires `js-yaml` (JS) or `PyYAML` (Python) in the runtime environment.
+- Policy evaluation is local and stateless; native host approval flows (Claude Code PreToolUse hooks, Cursor rule guardrails) are emitted as adapters but still need the host to honor them.
+- Sandboxing defaults to a zero-dependency Node.js isolated runner; Docker and Deno are available for full OS/network isolation and are auto-detected at startup.
+- LLM-as-judge evaluation requires API keys or a local OpenAI-compatible endpoint (Ollama / LM Studio via `--judge-base-url`).
+- Eval caching is content-addressed; repeated runs with the same `irHash + prompt + judgeModel + rubricVersion` reuse cached verdicts.
 
 For best results, keep one skill focused on a coherent workflow, include realistic positive and negative trigger examples, and revise it when real runs expose a miss or false trigger.

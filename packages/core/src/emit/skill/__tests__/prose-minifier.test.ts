@@ -186,8 +186,8 @@ describe("prose-minifier token budget", () => {
     ]);
 
     const chunks: string[] = [];
-    for await (const chunk of minifyProseStream(ir, { maxTokens: 5000 })) {
-      chunks.push(chunk);
+    for await (const item of minifyProseStream(ir, { maxTokens: 5000 })) {
+      chunks.push(item.chunk);
     }
 
     const result = chunks.join("\n");

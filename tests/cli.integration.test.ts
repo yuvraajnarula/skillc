@@ -257,19 +257,19 @@ phrase: "help", "review"
   });
 
   describe("stats", () => {
-    it("should show token statistics", () => {
+    it("should show token statistics and compression breakdown", () => {
       const result = runCLI(["stats", join(skillDir, "SKILL.src.md")]);
       expect(result.status).toBe(0);
       expect(result.stdout).toContain("Token Analysis");
-      expect(result.stdout).toContain("Original:");
-      expect(result.stdout).toContain("Optimized:");
+      expect(result.stdout).toContain("Raw IR tokens");
+      expect(result.stdout).toContain("Compiled tokens");
       expect(result.stdout).toContain("Savings:");
     });
 
-    it("should accept custom token budget", () => {
-      const result = runCLI(["stats", join(skillDir, "SKILL.src.md"), "--token-budget", "200"]);
+    it("should show budgets per target", () => {
+      const result = runCLI(["stats", join(skillDir, "SKILL.src.md"), "--targets", "cursor"]);
       expect(result.status).toBe(0);
-      expect(result.stdout).toContain("budget: 200");
+      expect(result.stdout).toContain("budget: 200 tokens");
     });
   });
 
@@ -372,9 +372,10 @@ phrase: "help", "review"
     });
 
     it("should deny disallowed command", () => {
-      const result = runCLI(["policy", "check", "rm", "--", "-rf", "/", "-p", policyFile]);
+      const result = runCLI(["policy", "check", "-p", policyFile, "rm", "--", "-rf", "/"]);
       expect(result.status).toBe(1);
       expect(result.stdout).toContain("DENIED");
+      expect(result.stdout).toContain("Recursive force delete");
     });
 
     it("should merge skill actions into policy", () => {

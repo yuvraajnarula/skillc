@@ -11,7 +11,29 @@ export type { EmitOptions } from "./emit/skill/claude.js";
 export type { CompileResult, CompileOptions, EvalFixture } from "./parse/types.js";
 
 import type { SkillIR, SkillMeta, Block, ClassifiedBlock, CompileResult, CompileOptions, EvalFixture, CompressionTier } from "./parse/types.js";
+import type { TargetConfig } from "./config.js";
+import { compressWithTiers } from "./validate/compress.js";
 import { parseSkillSource } from "./parse/ast.js";
+import { createHash } from "crypto";
+import { encoding_for_model } from "tiktoken";
+
+const TIKTOKEN_ENCODER = encoding_for_model("gpt-4o");
+
+function countTokens(text: string): number {
+  try {
+    return TIKTOKEN_ENCODER.encode(text).length;
+  } catch {
+    return Math.ceil(text.length / 4);
+  }
+}
+
+function countBlockTokensLocal(block: Block): number {
+  try {
+    return TIKTOKEN_ENCODER.encode(JSON.stringify(block)).length;
+  } catch {
+    return Math.ceil(JSON.stringify(block).length / 4);
+  }
+}
 import { extractNodesWithLocation } from "./parse/ast.js";
 import { classifyNodes } from "./parse/classifier.js";
 import { extractBlocks } from "./parse/classifier.js";
@@ -32,115 +54,74 @@ export function compileSkill(source: string, options?: CompileOptions): CompileR
   const edges = buildGraph(blocks);
   const { blocks: compressedBlocks, edges: compressedEdges } = compressGraph(blocks, edges);
 
-  // Assign compression tiers to blocks
-  const tieredBlocks = assignCompressionTiers(compressedBlocks);
-
   const ir: SkillIR = {
     version: "0.1",
     meta: meta as SkillMeta,
-    blocks: tieredBlocks,
+    blocks: compressedBlocks,
     edges: compressedEdges,
-    hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks: tieredBlocks, edges: compressedEdges }),
+    hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks: compressedBlocks, edges: compressedEdges }),
   };
 
   const target = options?.target || "claude";
-  const maxTokens = options?.tokenBudget?.[target] ?? options?.tokenBudget?.default ??
-    (target === "claude" ? 150 : target === "cursor" ? 200 : 5000);
+  const targetConfig: TargetConfig = {
+    maxTokens: options?.tokenBudget?.[target] ?? options?.tokenBudget?.default ??
+      (target === "claude" ? 150 : target === "cursor" ? 200 : 5000),
+    compressionLevel: options?.compression?.aggressive ? "aggressive" :
+      (options?.compression?.tier0Only ? "lossless" : "structural"),
+    spillDir: "refs",
+  };
 
-  // Step-down compression loop
-  const compressionPasses: string[] = [];
-  let currentIR = ir;
-  let markdown = generateSkillMarkdown(currentIR, { maxTokens });
+  // Tier-aware compression before emission (replaces naive truncation)
+  const { blocks: tieredBlocks, edges: tieredEdges, stats: compressionStats } = compressWithTiers(ir, targetConfig);
 
-  // Estimate token count (rough: 4 chars per token)
-  const estimateTokens = (text: string) => Math.ceil(text.length / 4);
+  const compiledIR: SkillIR = {
+    version: "0.1",
+    meta: meta as SkillMeta,
+    blocks: tieredBlocks,
+    edges: tieredEdges,
+    hash: computeIRHash({ version: "0.1", meta: meta as SkillMeta, blocks: tieredBlocks, edges: tieredEdges }),
+  };
 
-  if (estimateTokens(markdown) > maxTokens) {
-    // Pass 1: Strip prose filler & collapse whitespace
-    compressionPasses.push("strip-prose-filler");
-    currentIR = compressIR(currentIR, { aggressive: true, preserveChecks: true, preserveReferences: true });
-    markdown = generateSkillMarkdown(currentIR, { maxTokens });
-  }
+  const minifyOptions: MinifyOptions = {
+    maxTokens: targetConfig.maxTokens,
+    includeTriggers: true,
+    includeRules: true,
+    includeSteps: true,
+    includeReferences: true,
+    compressionLevel: targetConfig.compressionLevel,
+    spillDir: targetConfig.spillDir,
+  };
 
-  if (estimateTokens(markdown) > maxTokens) {
-    // Pass 2: Extract code examples >10 lines to spill files
-    compressionPasses.push("extract-code-examples");
-    currentIR = compressIR(currentIR, { aggressive: true, preserveChecks: true, preserveReferences: false });
-    markdown = generateSkillMarkdown(currentIR, { maxTokens });
-  }
-
-  if (estimateTokens(markdown) > maxTokens) {
-    // Pass 3: Summarize steps into dense checklist
-    compressionPasses.push("summarize-steps");
-    currentIR = compressIR(currentIR, { aggressive: true, preserveChecks: false, preserveReferences: false });
-    markdown = generateSkillMarkdown(currentIR, { maxTokens });
-  }
+  const markdown = generateSkillMarkdown(compiledIR, minifyOptions);
+  const compiledTokens = countTokens(markdown);
 
   const language = options?.scriptLanguage === "auto" ? "javascript" : options?.scriptLanguage || "javascript";
-  const script = generateScript(currentIR, language, options?.maxOutputTokens);
-  const gateManifest = emitGateManifest(currentIR);
-  const tokenStats = computeTokenStats(currentIR);
+  const script = generateScript(compiledIR, language, options?.maxOutputTokens);
+  const gateManifest = emitGateManifest(compiledIR);
+  const tokenStats = computeTokenStats(compiledIR);
 
-  // Add compression metadata to token stats
-  const compressionStats = {
+  // Attach compression stats to token stats for the CLI stats command
+  tokenStats.compression = {
     target,
-    maxTokens,
-    actualTokens: estimateTokens(markdown),
-    compressionPasses,
-    overBudget: estimateTokens(markdown) > maxTokens,
+    maxTokens: targetConfig.maxTokens,
+    compiledTokens,
+    rawTokens: countTokens(serializeIR(ir)),
+    compressionPasses: compressionStats.passes,
+    originalBlocks: compressionStats.originalBlocks,
+    compressedBlocks: compressionStats.compressedBlocks,
+    spilledReferences: compressionStats.spilledReferences,
+    distilledRules: compressionStats.distilledRules,
+    distilledSteps: compressionStats.distilledSteps,
+    overBudget: compiledTokens > targetConfig.maxTokens,
   };
 
   return {
-    ir: currentIR,
+    ir: compiledIR,
     skillMarkdown: markdown,
     script,
     gateManifest,
     tokenStats,
   };
-}
-
-function assignCompressionTiers(blocks: Block[]): Block[] {
-  return blocks.map((block) => {
-    let tier: CompressionTier = 1;
-    let strategy: "verbatim" | "distill" | "index" | "spill" = "distill";
-
-    // Tier 0: Invariants (never compressed)
-    if (block.type === "Trigger") {
-      tier = 0;
-      strategy = "verbatim";
-    } else if (block.type === "Action") {
-      tier = 0;
-      strategy = "verbatim";
-    } else if (block.type === "Meta" as any) {
-      tier = 0;
-      strategy = "verbatim";
-    }
-
-    // Tier 1: Structural distillation (Rules & Steps)
-    if (block.type === "Rule" || block.type === "Step") {
-      tier = 1;
-      strategy = "distill";
-    }
-
-    // Tier 2: Progressive disclosure (References & Checks)
-    if (block.type === "Reference" || block.type === "Check") {
-      tier = 2;
-      strategy = "index";
-    }
-
-    // Large references get spilled
-    if (block.type === "Reference") {
-      const ref = block as any;
-      if (ref.summary && ref.summary.length > 200) {
-        strategy = "spill";
-      }
-    }
-
-    return {
-      ...block,
-      compression: { tier, strategy },
-    };
-  });
 }
 
 export { parseSkillSource, extractNodesWithLocation, classifyNodes, extractBlocks };
@@ -151,7 +132,7 @@ export { emitGateManifest };
 export { computeTokenStats };
 export { lintSkill };
 export { generateEvalFixture, serializeEvalFixture };
-export async function* compileStream(ir: SkillIR, targetConfig: { maxTokens: number; compressionLevel: string; spillDir: string }): AsyncGenerator<{ block: Block; cumulativeTokens: number; spilled: boolean }, void, unknown> {
+export async function* compileStream(ir: SkillIR, targetConfig: TargetConfig): AsyncGenerator<{ block: Block; cumulativeTokens: number; spilled: boolean }> {
   const { maxTokens } = targetConfig;
   
   // Priority order: Triggers → Rules → Steps → Checks → References → Actions
@@ -176,7 +157,7 @@ export async function* compileStream(ir: SkillIR, targetConfig: { maxTokens: num
   let cumulativeTokens = 0;
   
   for (const block of sortedBlocks) {
-    const blockTokens = estimateBlockTokens(block);
+    const blockTokens = countBlockTokensLocal(block);
     
     if (cumulativeTokens + blockTokens > maxTokens) {
       // Spill this block instead of emitting
@@ -187,9 +168,4 @@ export async function* compileStream(ir: SkillIR, targetConfig: { maxTokens: num
     cumulativeTokens += blockTokens;
     yield { block, cumulativeTokens, spilled: false };
   }
-}
-
-function estimateBlockTokens(block: Block): number {
-  const text = JSON.stringify(block);
-  return Math.ceil(text.length / 4);
 }

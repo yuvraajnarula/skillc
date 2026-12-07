@@ -3,12 +3,27 @@ import { encoding_for_model } from "tiktoken";
 
 const ENCODER = encoding_for_model("gpt-4o");
 
+export interface CompressionDetail {
+  target: string;
+  maxTokens: number;
+  compiledTokens: number;
+  rawTokens: number;
+  compressionPasses: string[];
+  originalBlocks: number;
+  compressedBlocks: number;
+  spilledReferences: number;
+  distilledRules: number;
+  distilledSteps: number;
+  overBudget: boolean;
+}
+
 export interface TokenStats {
   alwaysLoaded: number;
   onDemand: number;
   total: number;
   savings: number;
   savingsPercent: number;
+  compression?: CompressionDetail;
 }
 
 export function computeTokenStats(ir: SkillIR): TokenStats {

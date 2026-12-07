@@ -86,7 +86,7 @@ function matchCommandRule(command: string, args: string[], rule: CommandRule): b
     .replace(/\*/g, ".*")
     .replace(/\?/g, ".");
   
-  if (!new RegExp(`^${commandPattern}$`).test(command)) {
+  if (!new RegExp(`^${commandPattern}$`, "i").test(command)) {
     return false;
   }
   
@@ -94,17 +94,13 @@ function matchCommandRule(command: string, args: string[], rule: CommandRule): b
   if (rule.args && rule.args.length > 0) {
     const argsString = args.join(" ");
     const argsPattern = rule.args
-      .join(" ")
-      .replace(/\*/g, ".*")
-      .replace(/\?/g, ".");
+      .map(a => a.replace(/\*/g, ".*").replace(/\?/g, "."))
+      .join(" ");
     
     if (!new RegExp(`^${argsPattern}$`).test(argsString)) {
       return false;
     }
   }
-  
-  // Check environment restrictions
-  // Note: environment check is done at policy level
   
   return true;
 }
@@ -124,6 +120,7 @@ export function createDefaultPolicy(): CommandPolicy {
     ],
     denylist: [
       { command: "rm", args: ["-rf", "*"], description: "Recursive force delete", severity: "critical" },
+      { command: "rm", description: "Recursive force delete", severity: "critical" },
       { command: "git", args: ["push", "--force"], description: "Force push", severity: "critical" },
       { command: "docker", args: ["rm", "-f"], description: "Force remove container", severity: "critical" },
       { command: "kubectl", args: ["delete"], description: "Delete Kubernetes resources", severity: "critical" },
