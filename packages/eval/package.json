@@ -24,7 +24,7 @@
     "@anthropic-ai/sdk": "^0.24.0"
   },
   "devDependencies": {
-    "typescript": "^5.4.0",
+    "typescript": "^7.0.2",
     "vitest": "^2.1.0",
     "@types/node": "^22.0.0"
   }
