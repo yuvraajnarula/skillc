@@ -35,6 +35,7 @@ import {
   type TokenBudgetConfig,
   type MinifyOptions,
   type MinifyStats,
+  type SectionType,
 } from "@skillc/core";
 import { runEvalHarness, generateEvalReport, type EvalCase, type HostType, type HostRunnerOptions } from "@skillc/eval";
 import { evaluateCommand, createDefaultPolicy, loadPolicyFromFile, mergePolicyWithSkillIR, type CommandPolicy } from "@skillc/gateway-hook";
@@ -225,6 +226,58 @@ program
     }
 
     if (errors.length > 0) process.exit(1);
+  });
+
+program
+  .command("migrate")
+  .description("Auto-insert <!-- skillc:section=... --> markers for unmapped sections")
+  .argument("<source>", "Path to SKILL.src.md")
+  .option("-o, --output <file>", "Output file (default: overwrite source)")
+  .action((source, options) => {
+    const sourcePath = resolve(source);
+    const sourceContent = readFileSync(sourcePath, "utf-8");
+    const { meta, ast, contentLines } = parseSkillSource(sourceContent);
+    const nodes = extractNodesWithLocation(ast, sourceContent);
+    const classified = classifyNodes(nodes, meta, { strict: false });
+
+    // Find headings whose classified block has a fallbackReason and insert a marker before them.
+    const classifiedMap = new Map<string, ClassifiedBlock>();
+    for (const c of classified) {
+      const key = `${c.block.sourceRef.startLine}`;
+      classifiedMap.set(key, c);
+    }
+
+    const lines = sourceContent.split("\n");
+    const markerLines: string[] = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const nodeInfo = nodes[i];
+      if (!nodeInfo) continue;
+      const node = nodeInfo.node as any;
+      if (node.type !== "heading") continue;
+      const key = `${nodeInfo.startLine}`;
+      const classifiedBlock = classifiedMap.get(key);
+      if (!classifiedBlock) continue;
+      if (!classifiedBlock.fallbackReason) continue;
+      const headingText = (node.children?.filter((c: any) => c.type === "text").map((c: any) => c.value).join("") || "").toLowerCase();
+      const sectionType = headingTextToSectionType(headingText);
+      if (sectionType && sectionType !== "unknown") {
+        markerLines.push({ lineIdx: nodeInfo.startLine - 1, marker: `<!-- skillc:section=${sectionType} -->` });
+      }
+    }
+
+    // Apply markers in reverse line order so indices stay valid
+    const outputLines = [...lines];
+    for (const m of     const sortedMarkers = markerLines.sort((a, b) => b.lineIdx - a.lineIdx)) {
+      outputLines.splice(m.lineIdx, 0, m.marker);
+    }
+
+    const outputContent = outputLines.join("\n");
+    const outputPath = options.output ? resolve(options.output) : sourcePath;
+    writeFileSync(outputPath, outputContent, "utf-8");
+    console.log(chalk.green(`Migrated ${markerLines.length} section marker(s) → ${outputPath}`));
+    for (const m of markerLines) {
+      console.log(chalk.gray(`  ${m.marker}`));
+    }
   });
 
 program

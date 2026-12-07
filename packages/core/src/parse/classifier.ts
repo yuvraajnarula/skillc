@@ -223,6 +223,55 @@ function extractSectionBlocks(nodes: ASTNodeInfo[], meta: SkillMeta, strict: boo
       const refBlocks = parseReferencesFromItems(listItems, refCounter);
       blocks.push(...refBlocks);
       refCounter += refBlocks.length;
+    } else if (sectionType === "unknown") {
+      // Two-stage fallback classifier for unmapped sections
+      const sig = computeSectionSignature(listItems);
+      const scored = scoreSectionType(sig);
+      if (scored.confidence >= 0.55) {
+        const itemText = extractListItemText(listItems[0].node as any).trim();
+        const sourceHash = computeSourceHash(itemText || sig.text);
+        let block: Block;
+        if (scored.type === "Rule") {
+          block = {
+            id: createBlockId("Rule", blocks.length),
+            type: "Rule",
+            text: itemText || sig.text.slice(0, 500),
+            priority: 0,
+            sourceRef: { startLine: listItems[0].startLine, endLine: listItems[listItems.length - 1].endLine, sourceHash },
+            confidence: scored.confidence,
+          } as RuleBlock;
+        } else if (scored.type === "Step") {
+          block = {
+            id: createBlockId("Step", blocks.length),
+            type: "Step",
+            instruction: itemText || sig.text.slice(0, 500),
+            order: 0,
+            sourceRef: { startLine: listItems[0].startLine, endLine: listItems[listItems.length - 1].endLine, sourceHash },
+            confidence: scored.confidence,
+          } as StepBlock;
+        } else if (scored.type === "Check") {
+          block = {
+            id: createBlockId("Check", blocks.length),
+            type: "Check",
+            kind: "content",
+            params: { note: sig.text.slice(0, 200) },
+            onFail: "stop",
+            sourceRef: { startLine: listItems[0].startLine, endLine: listItems[listItems.length - 1].endLine, sourceHash },
+            confidence: scored.confidence,
+          } as CheckBlock;
+        } else {
+          const firstCmd = (itemText || sig.text).trim().split(/\s+/)[0];
+          block = {
+            id: createBlockId("Action", blocks.length),
+            type: "Action",
+            command: firstCmd,
+            args: (itemText || sig.text).trim().split(/\s+/).slice(1),
+            sourceRef: { startLine: listItems[0].startLine, endLine: listItems[listItems.length - 1].endLine, sourceHash },
+            confidence: scored.confidence,
+          } as ActionBlock;
+        }
+        blocks.push({ block, sourceNode: listItems[0], fallbackReason: scored.reason });
+      }
     }
   }
   
@@ -467,105 +516,181 @@ function parseReferencesFromItems(items: ASTNodeInfo[], startCounter: number): C
   return blocks;
 }
 
-function extractCodeBlocks(nodes: ASTNodeInfo[]): ClassifiedBlock[] {
-  const blocks: ClassifiedBlock[] = [];
-  let sectionType: SectionType = "unknown";
-  
-  for (const nodeInfo of nodes) {
-    const node = nodeInfo.node as any;
-    if (node.type === "heading") {
-      sectionType = node.depth <= 2 ? classifySectionHeading(getHeadingText(node).toLowerCase()) : "unknown";
-      continue;
-    }
-    if (!isFencedCodeBlock(nodeInfo.node)) continue;
-    
-    const codeNode = nodeInfo.node as any;
-    const lang = codeNode.lang?.toLowerCase() || "";
-    const content = codeNode.value;
-    const sourceHash = computeSourceHash(nodeInfo.content);
-    
-    if (!["bash", "sh", "shell", "zsh", "fish", "json", "yaml", "yml"].includes(lang)) {
-      continue;
-    }
-    
-    const lower = content.toLowerCase();
-    const baseBlock = {
-      id: createBlockId("Action", blocks.length),
-      sourceRef: {
-        startLine: nodeInfo.startLine,
-        endLine: nodeInfo.endLine,
-        sourceHash,
-      },
-      confidence: 0.8,
-    };
+// Two-stage fallback classifier for sections that did not map to a known type.
+// Stage 1: deterministic content scoring from AST node signatures.
+// Stage 2: lightweight zero-dependency n-gram overlap against canonical centroids
+// (no embedding model; purely lexical, runs in milliseconds).
 
-    let block: Block;
-    let fallbackReason: string | undefined;
-    
-    // Explicit markers in code fence content take precedence
-    if (lower.startsWith("# check:") || lower.startsWith("# verify:") || lower.startsWith("# assert:")) {
-      block = {
-        ...baseBlock,
-        id: createBlockId("Check", blocks.length),
-        type: "Check",
-        kind: "exit",
-        params: extractCheckParams(content),
-        onFail: "stop",
-      } as CheckBlock;
-      fallbackReason = "explicit check marker in code fence";
-    } else if (lower.startsWith("# action:") || lower.startsWith("# run:") || lower.startsWith("# cmd:")) {
-      block = {
-        ...baseBlock,
-        id: createBlockId("Action", blocks.length),
-        type: "Action",
-        command: extractCommand(content),
-        args: extractArgs(content),
-      } as ActionBlock;
-      fallbackReason = "explicit action marker in code fence";
-    } else if (sectionType !== "actions" && CHECK_KEYWORDS.some(k => lower.includes(k))) {
-      block = {
-        ...baseBlock,
-        id: createBlockId("Check", blocks.length),
-        type: "Check",
-        kind: lang === "json" ? "json" : lang === "yaml" || lang === "yml" ? "yaml" : "exit",
-        params: extractCheckParams(content),
-        onFail: "stop",
-      } as CheckBlock;
-      fallbackReason = "check keyword heuristic in non-actions section";
-    } else if (sectionType === "unknown" && ACTION_KEYWORDS.some(k => lower.includes(k))) {
-      block = {
-        ...baseBlock,
-        id: createBlockId("Action", blocks.length),
-        type: "Action",
-        command: extractCommand(content),
-        args: extractArgs(content),
-      } as ActionBlock;
-      fallbackReason = "action keyword heuristic in unknown section";
-    } else {
-      block = {
-        ...baseBlock,
-        id: createBlockId("Action", blocks.length),
-        type: "Action",
-        command: extractCommand(content),
-        args: extractArgs(content),
-      } as ActionBlock;
-      if (sectionType !== "actions") {
-        fallbackReason = "defaulted to Action (no section context)";
-      }
-    }
-    
-    blocks.push({ block, sourceNode: nodeInfo, fallbackReason });
-  }
-  return blocks;
+interface SectionContentSignature {
+  codeBlockRatio: number;
+  imperativeVerbCount: number;
+  numberedListCount: number;
+  yamlOrAssertCount: number;
+  totalLines: number;
+  text: string;
 }
 
-function extractAllText(node: any): string {
-  if (node.type === "text") return node.value;
-  if (node.type === "paragraph") return extractParagraphText(node);
-  if (node.children) {
-    return node.children.map(extractAllText).join(" ");
+const IMPERATIVE_VERBS = new Set([
+  "validate", "verify", "check", "ensure", "confirm", "run", "execute",
+  "install", "build", "test", "deploy", "commit", "push", "pull", "merge",
+  "open", "close", "read", "write", "parse", "transform", "normalize",
+  "strip", "replace", "remove", "add", "update", "delete", "rename",
+  "move", "copy", "create", "generate", "emit", "log", "report",
+]);
+
+function computeSectionSignature(items: ASTNodeInfo[]): SectionContentSignature {
+  let codeBlockCount = 0;
+  let listItemCount = 0;
+  let numberedListCount = 0;
+  let yamlOrAssertCount = 0;
+  const lines: string[] = [];
+
+  for (const itemInfo of items) {
+    const node = itemInfo.node as any;
+    if (node.type === "code" && node.lang) {
+      codeBlockCount++;
+      if (node.lang.toLowerCase() === "yaml" || node.lang.toLowerCase() === "yml") {
+        yamlOrAssertCount++;
+      }
+      lines.push(node.value || "");
+    } else {
+      const text = extractListItemText(node).trim();
+      if (text) {
+        listItemCount++;
+        if (/^\d+[.)\s]/.test(text)) numberedListCount++;
+        if (/assert|expect|should|must|verify|check|ensure|confirm/.test(text)) yamlOrAssertCount++;
+        lines.push(text);
+      }
+    }
   }
-  return "";
+
+  const total = lines.join("\n");
+  const totalLines = lines.length || 1;
+  return {
+    codeBlockRatio: codeBlockCount / totalLines,
+    imperativeVerbCount: countImperativeVerbs(total),
+    numberedListCount,
+    yamlOrAssertCount,
+    totalLines,
+    text: total,
+  };
+}
+
+function countImperativeVerbs(text: string): number {
+  const lower = text.toLowerCase();
+  let count = 0;
+  for (const line of lower.split(/\n+/)) {
+    const firstWord = line.trim().split(/\s+/)[0];
+    if (firstWord && IMPERATIVE_VERBS.has(firstWord)) count++;
+  }
+  return count;
+}
+
+function scoreSectionType(sig: SectionContentSignature): { type: BlockType; reason: string; confidence: number } {
+  // Stage 1: deterministic content scoring
+  const codeHeavy = sig.codeBlockRatio >= 0.5 && sig.codeBlockCount >= 2;
+  const imperativeStrong = sig.imperativeVerbCount >= 2 && sig.numberedListCount === 0;
+  const numberedStrong = sig.numberedListCount >= 2;
+  const yamlOrAssertStrong = sig.yamlOrAssertCount >= 2;
+
+  if (codeHeavy && sig.text.toLowerCase().includes("yaml")) {
+    return { type: "Check", reason: "content-scoring: yaml-heavy code block → Check", confidence: 0.78 };
+  }
+  if (codeHeavy) {
+    return { type: "Action", reason: "content-scoring: high code-block ratio → Action", confidence: 0.74 };
+  }
+  if (numberedStrong) {
+    return { type: "Step", reason: "content-scoring: numbered list → Step", confidence: 0.82 };
+  }
+  if (imperativeStrong && sig.text.includes("-\s")) {
+    return { type: "Rule", reason: "content-scoring: imperative verbs + bullets → Rule", confidence: 0.72 };
+  }
+  if (yamlOrAssertStrong) {
+    return { type: "Check", reason: "content-scoring: assert/expect/YAML blocks → Check", confidence: 0.76 };
+  }
+
+  // Stage 2: lightweight lexical overlap against canonical centroids (zero-dep)
+  const centroidScores = [
+    { type: "Rule" as BlockType, text: canonicalRuleCentroid() },
+    { type: "Step" as BlockType, text: canonicalStepCentroid() },
+    { type: "Check" as BlockType, text: canonicalCheckCentroid() },
+    { type: "Action" as BlockType, text: canonicalActionCentroid() },
+  ];
+
+  let best: { type: BlockType; reason: string; confidence: number } = {
+    type: "Action",
+    reason: "defaulted to Action (no clear content signal)",
+    confidence: 0.5,
+  };
+
+  for (const c of centroidScores) {
+    const overlap = ngramOverlap(sig.text, c.text);
+    if (overlap > best.confidence) {
+      best = { type: c.type, reason: `semantic-similarity: n-gram overlap ${overlap.toFixed(2)} with ${c.type} centroid`, confidence: overlap };
+    }
+  }
+
+  if (best.confidence < 0.55) {
+    best.reason = best.reason.replace(/^semantic-similarity: /, "low-confidence semantic-similarity: ");
+  }
+
+  return best;
+}
+
+function canonicalRuleCentroid(): string {
+  return "always validate ensure check verify confirm never ignore skip fail error warn must should";
+}
+
+function canonicalStepCentroid(): string {
+  return "first then next finally step 1 2 3 4 5 after before start finish complete run execute install build test deploy";
+}
+
+function canonicalCheckCentroid(): string {
+  return "assert expect verify check ensure validate confirm json yaml file exists regex pattern exit code return";
+}
+
+function canonicalActionCentroid(): string {
+  return "run execute command script bash shell npm git node python docker kubectl terraform curl wget echo printf";
+}
+
+function ngramOverlap(text: string, centroid: string): number {
+  const unigrams = new Set(tokenize(text));
+  const bigrams = new Set(getBigrams(text));
+  const cUni = new Set(tokenize(centroid));
+  const cBi = new Set(getBigrams(centroid));
+
+  let hit = 0;
+  let total = 0;
+  for (const u of unigrams) { total++; if (cUni.has(u)) hit++; }
+  for (const b of bigrams) { total++; if (cBi.has(b)) hit++; }
+
+  if (total === 0) return 0;
+  return hit / total;
+}
+
+function tokenize(text: string): string[] {
+  const lower = text.toLowerCase();
+  const tokens: string[] = [];
+  let current = "";
+  for (const ch of lower) {
+    if (ch >= "a" && ch <= "z" || ch >= "0" && ch <= "9") {
+      current += ch;
+    } else {
+      if (current.length >= 2) tokens.push(current);
+      current = "";
+    }
+  }
+  if (current.length >= 2) tokens.push(current);
+  return tokens;
+}
+
+function getBigrams(text: string): string[] {
+  const tokens = tokenize(text);
+  const bigrams: string[] = [];
+  for (let i = 0; i < tokens.length - 1; i++) {
+    bigrams.push(tokens[i] + "-" + tokens[i + 1]);
+  }
+  return bigrams;
 }
 
 function extractPhrases(content: string): string[] {
