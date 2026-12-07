@@ -1,4 +1,6 @@
+export * from "./config.js";
 export * from "./parse/index.js";
+export * from "./parse/types.js";
 export * from "./validate/index.js";
 export * from "./emit/skill/index.js";
 export * from "./emit/policy/index.js";
@@ -149,4 +151,45 @@ export { emitGateManifest };
 export { computeTokenStats };
 export { lintSkill };
 export { generateEvalFixture, serializeEvalFixture };
-export { minifyProse, minifyProseStream };
+export async function* compileStream(ir: SkillIR, targetConfig: { maxTokens: number; compressionLevel: string; spillDir: string }): AsyncGenerator<{ block: Block; cumulativeTokens: number; spilled: boolean }, void, unknown> {
+  const { maxTokens } = targetConfig;
+  
+  // Priority order: Triggers → Rules → Steps → Checks → References → Actions
+  const priorityOrder: Record<string, number> = {
+    Trigger: 0,
+    Rule: 1,
+    Step: 2,
+    Check: 3,
+    Reference: 4,
+    Action: 5,
+    Branch: 6,
+    Script: 7,
+    Macro: 8,
+  };
+  
+  const sortedBlocks = [...ir.blocks].sort((a, b) => {
+    const pa = priorityOrder[a.type] ?? 99;
+    const pb = priorityOrder[b.type] ?? 99;
+    return pa - pb;
+  });
+  
+  let cumulativeTokens = 0;
+  
+  for (const block of sortedBlocks) {
+    const blockTokens = estimateBlockTokens(block);
+    
+    if (cumulativeTokens + blockTokens > maxTokens) {
+      // Spill this block instead of emitting
+      yield { block, cumulativeTokens, spilled: true };
+      continue;
+    }
+    
+    cumulativeTokens += blockTokens;
+    yield { block, cumulativeTokens, spilled: false };
+  }
+}
+
+function estimateBlockTokens(block: Block): number {
+  const text = JSON.stringify(block);
+  return Math.ceil(text.length / 4);
+}
