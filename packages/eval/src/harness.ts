@@ -1,4 +1,5 @@
 import type { SkillIR, Block, TriggerBlock, CheckBlock, ActionBlock, StepBlock } from "@skillc/core";
+import { EvalCache } from "./eval-cache.js";
 import { extractScriptBlocks, generateScript } from "@skillc/core/emit/skill";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from "fs";
 import { join } from "path";
@@ -52,6 +53,7 @@ export interface EvalHarnessOptions {
   llmJudge?: LLMJudge;
   dryRun?: boolean;
   hostOptions?: HostRunnerOptions;
+  cache?: EvalCache;
 }
 
 export interface HostRunnerOptions {
@@ -555,7 +557,7 @@ function getHostRunner(host: HostType, options: HostRunnerOptions): HostRunner {
 }
 
 export async function runEvalHarness(options: EvalHarnessOptions): Promise<EvalSummary> {
-  const { skillIR, cases, host = "local", llmJudge, dryRun = true, hostOptions = {} } = options;
+  const { skillIR, cases, host = "local", llmJudge, dryRun = true, hostOptions = {}, cache } = options;
   
   const hostRunner = getHostRunner(host, hostOptions);
   
@@ -572,6 +574,29 @@ export async function runEvalHarness(options: EvalHarnessOptions): Promise<EvalS
       const startTime = Date.now();
       const errors: string[] = [];
       const details: Record<string, unknown> = {};
+      
+      // Check cache first
+      const irHash = skillIR.hash ?? "";
+      if (cache) {
+        const cached = cache.get(irHash, testCase.prompt);
+        if (cached) {
+          results.push({
+            caseName: testCase.name,
+            passed: cached.passed,
+            triggerMatched: cached.triggerMatched,
+            expectedTrigger: cached.expectedTrigger,
+            triggerPrecision: cached.triggerMatched && cached.expectedTrigger ? 1 : cached.triggerMatched ? 0 : cached.expectedTrigger ? 0 : 1,
+            triggerRecall: cached.expectedTrigger ? (cached.triggerMatched ? 1 : 0) : 1,
+            taskSuccess: cached.taskSuccess,
+            latencyMs: cached.latencyMs,
+            tokensUsed: cached.tokensUsed,
+            costUsd: cached.costUsd,
+            errors: cached.errors,
+            details: cached.details,
+          });
+          continue;
+        }
+      }
       
       // Check trigger match
       const triggerMatched = checkTriggerMatch(skillIR, testCase.prompt);
@@ -622,6 +647,22 @@ export async function runEvalHarness(options: EvalHarnessOptions): Promise<EvalS
       const triggerRecall = expectedTrigger ? (triggerMatched ? 1 : 0) : 1;
       
       const passed = triggerMatched === expectedTrigger && taskSuccess && errors.length === 0;
+      
+      const verdict: any = {
+        passed,
+        triggerMatched,
+        expectedTrigger,
+        taskSuccess,
+        latencyMs,
+        tokensUsed,
+        costUsd,
+        errors,
+        details,
+      };
+      
+      if (cache) {
+        cache.set(irHash, testCase.prompt, verdict);
+      }
       
       results.push({
         caseName: testCase.name,
