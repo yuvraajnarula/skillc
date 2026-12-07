@@ -42,7 +42,20 @@ import { evaluateCommand, createDefaultPolicy, loadPolicyFromFile, mergePolicyWi
 import { validateArtifacts, generateReport } from "@skillc/compat-ci";
 import { generateEvalFixture, serializeEvalFixture } from "@skillc/core";
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+function headingTextToSectionType(headingText: string): SectionType {
+  const aliases: Record<string, string[]> = {
+    rules: ["rule", "rules", "guideline", "guidelines", "guardrail", "guardrails", "constraint", "constraints", "policy", "policies", "standard", "standards", "convention", "conventions"],
+    steps: ["step", "steps", "procedure", "procedures", "process", "workflow", "phase", "phases", "stage", "stages", "task", "tasks"],
+    checks: ["check", "checks", "checklist", "checklists", "verify", "verification", "validation", "validate", "assert", "assertion", "assertions", "test", "tests", "ensure", "confirm", "confirmation"],
+    actions: ["action", "actions", "command", "commands", "script", "scripts", "run", "execute", "execution", "cmd", "cli"],
+    references: ["reference", "references", "see", "refer", "doc", "docs", "documentation", "link", "links", "resource", "resources", "related", "further reading"],
+  };
+  const words = headingText.match(/[a-z0-9]+/g) ?? [];
+  for (const [type, list] of Object.entries(aliases)) {
+    if (words.some(w => list.includes(w))) return type as SectionType;
+  }
+  return "unknown";
+}
 
 const program = new Command()
   .name("skillc")
@@ -248,7 +261,7 @@ program
     }
 
     const lines = sourceContent.split("\n");
-    const markerLines: string[] = [];
+    const markerLines: Array<{ lineIdx: number; marker: string }> = [];
     for (let i = 0; i < nodes.length; i++) {
       const nodeInfo = nodes[i];
       if (!nodeInfo) continue;
@@ -267,7 +280,8 @@ program
 
     // Apply markers in reverse line order so indices stay valid
     const outputLines = [...lines];
-    for (const m of     const sortedMarkers = markerLines.sort((a, b) => b.lineIdx - a.lineIdx)) {
+    const sortedMarkers = markerLines.sort((a, b) => b.lineIdx - a.lineIdx);
+    for (const m of sortedMarkers) {
       outputLines.splice(m.lineIdx, 0, m.marker);
     }
 

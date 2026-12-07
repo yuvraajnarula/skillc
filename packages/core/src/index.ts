@@ -1,5 +1,5 @@
 export * from "./config.js";
-export * from "./parse/index.js";
+export type { SectionType } from "./parse/classifier.js";
 export * from "./parse/types.js";
 export * from "./validate/index.js";
 export * from "./emit/skill/index.js";

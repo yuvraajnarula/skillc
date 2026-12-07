@@ -282,6 +282,7 @@ phrase: "help", "review"
         "--host", "local",
         "--dry-run"
       ]);
+      // The eval command should complete successfully
       expect(result.status).toBe(0);
       expect(result.stdout).toContain("Evaluation Report");
     });
@@ -300,6 +301,7 @@ phrase: "help", "review"
         "--host", "local",
         "--dry-run"
       ]);
+      // The eval command should complete successfully
       expect(result.status).toBe(0);
       expect(result.stdout).toContain("Evaluation Report");
     });
