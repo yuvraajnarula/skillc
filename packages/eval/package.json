@@ -20,7 +20,7 @@
     "@skillc/core": "file:../core"
   },
   "optionalDependencies": {
-    "openai": "^4.0.0",
+    "openai": "^7.69.0",
     "@anthropic-ai/sdk": "^0.24.0"
   },
   "devDependencies": {
